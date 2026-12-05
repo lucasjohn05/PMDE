@@ -1,0 +1,91 @@
+# ladder-mm
+
+A market maker for Kalshi's daily AAA national gas price ladder
+(`KXAAAGASD`), in C++20. It prices every strike of the ladder from one
+probability distribution of the settlement value, so its quotes can never
+contradict each other, and it logs every place the live ladder contradicts
+itself.
+
+Status: under construction. Not trading.
+
+## How it works
+
+```
+model params (mean, sigma, df) --> ladder_model --> fair value per strike (monotone)
+                                                          |
+Kalshi books --> book --> ladder --> consistency --> violation log
+                            |                             |
+                            +------> quoter <-------------+  fair, uncertainty, inventory
+                                       |  target bid/ask per strike
+                                       v
+                   order manager (replace on >= 1 tick) --> risk check --> orders
+                                                                             |
+          fills (live: Kalshi; replay: fill_sim on recorded trades) --> inventory
+```
+
+Everything in that picture is `core/`: deterministic, with no I/O, no clock
+and no threads. `mm_replay` drives it from a PMDE recording and `mm_live`
+from Kalshi's websocket. Both call the same `Strategy` object.
+
+## Paper fills: the queue assumption
+
+`mm_replay` simulates our orders against the trades Kalshi actually printed
+(`core/fill_sim.h`). An order rests `latency_ms` (250 ms) after it is sent,
+and a cancel takes as long to land, so an order can still fill while its
+cancel is in flight. A resting order fills only when a recorded trade prints
+**at or through** its price, on the side that would hit it. It fills at our
+limit price, as a maker paying the maker fee.
+
+**The recording cannot tell us our place in the queue.** The default,
+`front_of_queue`, assumes we are first at our price, so a print *at* our
+price fills us up to its size. That is optimistic: in reality everyone who
+was there before us fills first, and some prints at our price would not have
+reached us. `"queue": "through_only"` in the config takes the pessimistic
+bound, where only prints strictly *through* our price fill us. Report both.
+The truth is in between, and the gap between them is the honest error bar
+on any paper P&L.
+
+Two other simplifications are also optimistic:
+
+- Our orders are not in the recorded book, so they change nobody's
+  behaviour, and a print that filled us also filled whoever really traded.
+- A fractional print fills its whole-contract part.
+
+## Running a backtest
+
+```
+python -m analysis.fetch_trades KXAAAGASD-26DEC05 --out data/     # trades + markets
+python -m analysis.baseline_params KXAAAGASD-26DEC05 --out data/  # until the gas model writes params
+build/app/mm_replay --session KXAAAGASD-26DEC05.jsonl     --params data/KXAAAGASD-26DEC05.params.json     --trades data/KXAAAGASD-26DEC05.trades.jsonl     --markets data/KXAAAGASD-26DEC05.markets.json     --config config/ladder-mm.json --log events.jsonl
+```
+
+Without `--params`, `mm_replay` prints the ladder inconsistency report only.
+The event log format is in `docs/event-log.md`.
+
+## Build and test
+
+Linux (Ubuntu 24.04, as CI):
+
+```
+sudo sh scripts/install-deps.sh
+scripts/ci.sh            # clang-format check, ASan+UBSan build, tests
+```
+
+Anywhere with Docker (this is how it is developed on Windows):
+
+```
+scripts/docker-ci.sh
+```
+
+Dependencies: libcurl and OpenSSL from the system; nlohmann/json,
+IXWebSocket and GoogleTest fetched by CMake at pinned versions.
+
+## Docs
+
+- `docs/decisions.md`: every design decision, what was rejected, and why.
+- `docs/open-questions.md`: what could not be confirmed, and the
+  assumption made instead.
+- `docs/contract.md`: what a rung pays on, settlement, ticks, fees, and
+  the format of PMDE's recordings.
+- `docs/event-log.md`: the JSONL event log.
+- `docs/model-params.md`: the params file the gas model writes.
