@@ -1,0 +1,24 @@
+name: mm
+
+on:
+  push:
+    paths: ["mm/**", ".github/workflows/mm.yml"]
+  pull_request:
+    paths: ["mm/**", ".github/workflows/mm.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: mm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install deps
+        run: sudo sh scripts/install-deps.sh
+
+      # clang-format check, ASan+UBSan build with -Werror, GoogleTest,
+      # Python analysis tests. Same script as the local Docker mirror.
+      - name: ci
+        run: sh scripts/ci.sh build-ci

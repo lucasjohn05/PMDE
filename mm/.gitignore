@@ -1,0 +1,9 @@
+# secrets: never committed
+*.pem
+*.key
+.env
+
+build*/
+out/
+__pycache__/
+*.pyc
