@@ -1,0 +1,4 @@
+{"market":"G-3.480","event":"G","strike_type":"greater","floor":"3.480","open_ms":1,"type":"snapshot","seq":1,"recv_ms":1000,"yes":[[3800,1000]],"no":[[6000,500],[5900,1000]]}
+{"market":"G-3.485","event":"G","strike_type":"greater","floor":"3.485","open_ms":1,"type":"snapshot","seq":2,"recv_ms":1000,"yes":[[3500,1000]],"no":[[5400,1000]]}
+{"market":"G-3.485","event":"G","strike_type":"greater","floor":"3.485","open_ms":1,"type":"delta","seq":3,"ts_ms":2000,"recv_ms":2000,"side":"yes","price":4300,"delta":800}
+{"market":"G-3.485","event":"G","strike_type":"greater","floor":"3.485","open_ms":1,"type":"delta","seq":4,"ts_ms":5000,"recv_ms":5000,"side":"yes","price":4300,"delta":-800}

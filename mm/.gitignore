@@ -7,3 +7,7 @@ build*/
 out/
 __pycache__/
 *.pyc
+
+# The repo-root .gitignore ignores every data/ directory; test fixtures are
+# small public market data and must be committed.
+!/tests/data/
