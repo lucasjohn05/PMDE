@@ -23,6 +23,10 @@ Kalshi books --> book --> ladder --> consistency --> violation log
           fills (live: Kalshi; replay: fill_sim on recorded trades) --> inventory
 ```
 
+A strike is not quoted while its fair value is more than 15c
+(`max_fair_market_gap`) from its market: there the model and the market
+disagree, and the fills would come from whoever is right (decisions D39).
+
 Everything in that picture is `core/`: deterministic, with no I/O, no clock
 and no threads. `mm_replay` drives it from a PMDE recording and `mm_live`
 from Kalshi's websocket. Both call the same `Strategy` object.

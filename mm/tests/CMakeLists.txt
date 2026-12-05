@@ -39,7 +39,8 @@ set_tests_properties(mm_replay.finds_a_violation PROPERTIES
 add_test(NAME mm_replay.rejects_unknown_options COMMAND mm_replay --nope 1)
 set_tests_properties(mm_replay.rejects_unknown_options PROPERTIES WILL_FAIL TRUE)
 
-# The backtest end to end. At t=1.0s we bid 39c on G-3.480 (under the 40c
+# The backtest end to end, with the fair-market gap guard off (the fixture
+# is a 33c disagreement). At t=1.0s we bid 39c on G-3.480 (under the 40c
 # ask; fair is about 73c); the order rests at 1.25s, so the 1.1s print
 # misses it and the 3.0s print of 8 at 39c fills our 5. G-3.480 settles
 # Yes: 5 x (100c - 39c) = $3.05. The series is quadratic (replay_series.json),
@@ -48,6 +49,7 @@ add_test(NAME mm_replay.backtest
          COMMAND mm_replay --session ${CMAKE_CURRENT_SOURCE_DIR}/data/violation_session.jsonl
                  --params ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_params.json
                  --series ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_series.json
+                 --config ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_config_no_gap_guard.json
                  --trades ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_trades.jsonl
                  --markets ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_markets.json
                  --log ${CMAKE_CURRENT_BINARY_DIR}/backtest_events.jsonl)
@@ -60,6 +62,7 @@ add_test(NAME mm_replay.backtest_through_only
          COMMAND mm_replay --session ${CMAKE_CURRENT_SOURCE_DIR}/data/violation_session.jsonl
                  --params ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_params.json
                  --series ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_series.json
+                 --config ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_config_no_gap_guard.json
                  --trades ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_trades.jsonl
                  --markets ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_markets.json
                  --queue through_only
@@ -75,3 +78,15 @@ add_test(NAME mm_replay.refuses_unconfirmed_fee_types
          COMMAND mm_replay --session ${CMAKE_CURRENT_SOURCE_DIR}/data/violation_session.jsonl
                  --series ${CMAKE_CURRENT_SOURCE_DIR}/data/maker_fee_series.json)
 set_tests_properties(mm_replay.refuses_unconfirmed_fee_types PROPERTIES WILL_FAIL TRUE)
+
+# The same backtest with the default 15c guard: G-3.480's fair (about 73c)
+# is too far from its market, so it is never quoted and nothing fills.
+add_test(NAME mm_replay.backtest_gap_guard
+         COMMAND mm_replay --session ${CMAKE_CURRENT_SOURCE_DIR}/data/violation_session.jsonl
+                 --params ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_params.json
+                 --series ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_series.json
+                 --trades ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_trades.jsonl
+                 --markets ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_markets.json
+                 --log ${CMAKE_CURRENT_BINARY_DIR}/backtest_gap_guard.jsonl)
+set_tests_properties(mm_replay.backtest_gap_guard PROPERTIES
+    PASS_REGULAR_EXPRESSION "0 fills, 0.00 contracts")

@@ -66,11 +66,12 @@ Config load_config(std::istream& in) {
     }
     only_keys(j, "config",
               {"series", "quoter", "risk", "fill_sim", "replace_threshold", "stop_before_close_ms",
-               "comment"});
+               "max_fair_market_gap", "comment"});
     Config c;
     c.series = j.value("series", c.series);
     StrategyConfig& s = c.strategy;
     read_int(j, "replace_threshold", s.replace_threshold, kTick, kMaxPrice);
+    read_int(j, "max_fair_market_gap", s.max_fair_market_gap, kTick, kMaxPrice);
     read_int(j, "stop_before_close_ms", c.stop_before_close_ms, 0, 24 * 3600 * 1000);
     if (auto q = j.find("quoter"); q != j.end()) {
         only_keys(*q, "quoter",

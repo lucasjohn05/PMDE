@@ -2,6 +2,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <variant>
 #include <vector>
@@ -33,6 +34,11 @@ struct StrategyConfig {
     // Stop quoting (and cancel everything) at this time, e.g. a few minutes
     // before the close. nullopt: never.
     std::optional<TimeMs> stop_quoting_at;
+    // Do not quote a rung whose fair value is further than this from the
+    // market (market_gap in core/quoter.h): there the model and the
+    // market disagree, and our fills come from those who are right
+    // (docs/findings-26dec05.md). 15c by default.
+    Price max_fair_market_gap = 1500;
 };
 
 // --- What the strategy logs (log/event_log.h writes these as JSONL) ------
@@ -77,6 +83,15 @@ struct KillLog {
     TimeMs ts;
     std::string reason;
 };
+struct SkipLog {  // a rung stopped (skipping) or restarted quoting on the fair-market gap
+    TimeMs ts;
+    std::string market;
+    StrikeE4 strike;
+    bool skipping;
+    Price fair;
+    MarketGap book;  // the book the gap was measured on
+    Price threshold;
+};
 struct HaltLog {  // quoting paused (halted) or resumed
     TimeMs ts;
     bool halted;
@@ -93,7 +108,7 @@ struct ViolationLog {
 };
 
 using LogRecord = std::variant<FairLog, TopLog, QuoteLog, PlaceLog, CancelLog, ExecLog,
-                               RiskRejectLog, KillLog, HaltLog, SettleLog, ViolationLog>;
+                               RiskRejectLog, KillLog, HaltLog, SkipLog, SettleLog, ViolationLog>;
 
 struct Output {
     std::vector<Action> actions;
@@ -165,6 +180,7 @@ class Strategy {
     std::vector<Price> sensitivity_;  // aligned with ladder_.rungs()
     std::map<std::string, TopLog> last_top_;
     std::map<std::string, TargetQuote> last_target_;
+    std::set<std::string> skipping_;  // rungs not quoted on the fair-market gap
     std::map<std::pair<std::string, Side>, RiskReject>
         last_reject_;  // logged once per run of rejects
     bool killed_ = false;

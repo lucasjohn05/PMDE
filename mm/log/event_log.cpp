@@ -87,6 +87,20 @@ json to_json(const LogRecord& rec) {
                 j["kind"] = "risk_reject";
                 j["reason"] = to_string(r.reason);
                 return j;
+            } else if constexpr (std::is_same_v<T, SkipLog>) {
+                auto opt = [](const std::optional<Price>& p) {
+                    return p ? nlohmann::json(*p) : nlohmann::json(nullptr);
+                };
+                return {{"t", r.ts},
+                        {"kind", r.skipping ? "skip" : "skip_end"},
+                        {"market", r.market},
+                        {"strike_e4", r.strike},
+                        {"fair", r.fair},
+                        {"mid", opt(r.book.mid)},
+                        {"bid", opt(r.book.bid)},
+                        {"ask", opt(r.book.ask)},
+                        {"gap", r.book.gap},
+                        {"threshold", r.threshold}};
             } else if constexpr (std::is_same_v<T, HaltLog>) {
                 return {{"t", r.ts}, {"kind", r.halted ? "halt" : "resume"}, {"reason", r.reason}};
             } else if constexpr (std::is_same_v<T, KillLog>) {

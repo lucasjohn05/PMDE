@@ -1,0 +1,4 @@
+{
+  "comment": "The e2e backtest bids 39c against a 73c fair on purpose; this turns the fair-market gap guard off for it.",
+  "max_fair_market_gap": 10000
+}

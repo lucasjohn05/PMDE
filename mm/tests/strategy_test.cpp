@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include "test_util.h"
 
 namespace mm {
@@ -41,14 +43,68 @@ ModelParams params(double mean) {
 
 // Two rungs around a mean of 3.4825: fair about 70% and 30%.
 struct Rig {
-    Strategy s{test::strategy_config()};
-    Rig() {
+    Strategy s;
+    explicit Rig(StrategyConfig cfg = test::strategy_config()) : s(std::move(cfg)) {
         s.add_rung(0, "G-3.480", 34800);
         s.add_rung(0, "G-3.485", 34850);
         s.on_market(snapshot("G-3.480", {{5000, 10}}, {{9000, 10}}, 1));
         s.on_market(snapshot("G-3.485", {{1000, 10}}, {{5000, 10}}, 1));
     }
 };
+
+TEST(Strategy, SkipsARungFarFromTheMarketAndLogsEachSkip) {
+    Rig r;
+    Output o = r.s.on_params(10, params(3.4825));
+    EXPECT_EQ(actions_of<PlaceOrder>(o).size(), 4u);
+    // G-3.480's fair is about 70c. The market moves to 10c/20c: a 55c gap.
+    o = r.s.on_market(snapshot("G-3.480", {{1000, 10}}, {{2000, 10}}, 20));
+    auto skips = logs_of<SkipLog>(o);
+    ASSERT_EQ(skips.size(), 1u);
+    EXPECT_TRUE(skips[0].skipping);
+    EXPECT_EQ(skips[0].market, "G-3.480");
+    EXPECT_EQ(skips[0].book.mid, 1500);
+    EXPECT_EQ(skips[0].threshold, 1500);
+    EXPECT_GT(skips[0].book.gap, 1500);
+    EXPECT_EQ(skips[0].ts, 20);
+    // Both G-3.480 orders are cancelled. (G-3.485's bid may move too: our
+    // quotes never contradict the new G-3.480 book.)
+    const auto cancels = actions_of<CancelOrder>(o);
+    EXPECT_EQ(std::count_if(cancels.begin(), cancels.end(),
+                            [](const CancelOrder& c) { return c.market == "G-3.480"; }),
+              2);
+    // While skipped: no new G-3.480 orders and no repeated log lines.
+    Output acked;
+    for (const auto& c : cancels) {
+        acked.append(r.s.on_exec(exec_report(ExecKind::kCancelAck, c.client_id, c.market, 30)));
+    }
+    acked.append(r.s.on_market(BookDelta{"G-3.480", 35, BookSide::kYes, 1100, 100}));
+    for (const auto& p : actions_of<PlaceOrder>(acked)) {
+        EXPECT_NE(p.market, "G-3.480");
+    }
+    EXPECT_TRUE(logs_of<SkipLog>(acked).empty());
+    // The market comes back to 60c/80c: quoting resumes.
+    o = r.s.on_market(snapshot("G-3.480", {{6000, 10}}, {{8000, 10}}, 40));
+    skips = logs_of<SkipLog>(o);
+    ASSERT_EQ(skips.size(), 1u);
+    EXPECT_FALSE(skips[0].skipping);
+    const auto places = actions_of<PlaceOrder>(o);
+    EXPECT_EQ(std::count_if(places.begin(), places.end(),
+                            [](const PlaceOrder& p) { return p.market == "G-3.480"; }),
+              2);
+}
+
+TEST(Strategy, TheGapThresholdIsConfigurable) {
+    StrategyConfig cfg = test::strategy_config();
+    cfg.max_fair_market_gap = 6000;
+    Strategy s(cfg);
+    s.add_rung(0, "G-3.480", 34800);
+    s.add_rung(0, "G-3.485", 34850);
+    s.on_market(snapshot("G-3.480", {{1000, 10}}, {{2000, 10}}, 1));
+    s.on_market(snapshot("G-3.485", {{1000, 10}}, {{5000, 10}}, 1));
+    const Output o = s.on_params(10, params(3.4825));
+    EXPECT_TRUE(logs_of<SkipLog>(o).empty());
+    EXPECT_EQ(actions_of<PlaceOrder>(o).size(), 4u);
+}
 
 TEST(Strategy, RefusesToRunWithoutAFeeSchedule) {
     EXPECT_THROW(Strategy{StrategyConfig{}}, std::invalid_argument);
@@ -69,7 +125,9 @@ TEST(Strategy, NoQuotesWithoutParamsThenQuotesEveryRung) {
 }
 
 TEST(Strategy, ReplacesOnlyWhenTheTargetMoves) {
-    Rig r;
+    StrategyConfig cfg = test::strategy_config();
+    cfg.max_fair_market_gap = kMaxPrice;  // the move below takes both rungs past 15c
+    Rig r(cfg);
     r.s.on_params(10, params(3.4825));
     // A book change that moves no target: nothing to send.
     Output o = r.s.on_market(BookDelta{"G-3.480", 20, BookSide::kYes, 4900, 100});

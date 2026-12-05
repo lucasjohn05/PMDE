@@ -481,3 +481,33 @@ assumption): it understated backtest P&L for a fee that does not exist.
 Supporting `quadratic_with_maker_fees` by guessing whether the multiplier
 applies to the maker rate: no gas series uses it.
 
+## D39. Do not quote a strike whose fair is far from its market
+
+**What.** `max_fair_market_gap` (config, 1500 bps by default). On every
+requote, each trusted rung's gap to its market is measured
+(`market_gap`, core/quoter.h). While the gap exceeds the threshold, the
+rung gets no quote, and its resting orders are cancelled. A `skip` line
+logs the start (market, strike, fair, mid, bid, ask, gap, threshold), and
+`skip_end` logs the end. `mm_report` counts skips and time skipped by
+strike.
+- Two-sided book: the gap is |fair - mid|.
+- Bid only: the mid can be no lower than the bid, so the gap is how far
+  the bid is above fair.
+- Ask only: how far the ask is below fair.
+- Empty book: 0.
+
+**Why.** You decided it (Q14). On 26DEC05 every fill came from the one
+strike where the model and the market disagreed by 50c or more. The
+sellers were right for the next 15 minutes.
+**The one-sided rule is ours.** On 26DEC05, 15 of 17 strikes were
+one-sided nearly all session (deep in or out of the money), so "mid" alone
+would have left the guard off on almost every strike. Using the side that
+exists as a bound skips only on evidence of disagreement: a lone 1c ask
+against a 69c fair skips, and a lone 97c bid against a 99c fair does not.
+An empty book proves nothing and is quoted as before.
+**Rejected.** Logging every requote of a skipped strike (thousands of
+lines that say the same thing; the state change carries the information).
+Skipping every one-sided book (it would stop quoting the wings).
+Halting the whole ladder on one disagreement (the other strikes may be
+fine; the limits already bound the ladder).
+

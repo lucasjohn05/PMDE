@@ -272,6 +272,7 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
                      {"queue", io::to_string(cfg.fill_sim.queue)},
                      {"latency_ms", cfg.fill_sim.latency_ms},
                      {"fees", io::to_json(fees)},
+                     {"max_fair_market_gap", cfg.strategy.max_fair_market_gap},
                      {"params",
                       {{"mean", params.mean},
                        {"sigma", params.sigma},

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace mm {
@@ -121,6 +122,25 @@ std::vector<TargetQuote> make_quotes(const Ladder& ladder, std::span<const Strik
         }
     }
     return q;
+}
+
+MarketGap market_gap(const OrderBook& book, Price fair) {
+    MarketGap g;
+    if (auto b = book.best_bid()) {
+        g.bid = b->price;
+    }
+    if (auto a = book.best_ask()) {
+        g.ask = a->price;
+    }
+    if (g.bid && g.ask) {
+        g.mid = (*g.bid + *g.ask) / 2;
+        g.gap = std::abs(fair - *g.mid);
+    } else if (g.bid) {
+        g.gap = std::max(0, *g.bid - fair);
+    } else if (g.ask) {
+        g.gap = std::max(0, fair - *g.ask);
+    }
+    return g;
 }
 
 }  // namespace mm

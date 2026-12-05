@@ -77,10 +77,25 @@ pessimistic run filled more contracts on 3.480.
    of gas from the market's, four rung spacings. The quoter then trades
    against the market on the rung where they disagree most. Live trading needs the gas model's params (see
    `docs/model-params.md`).
-2. **A guard is worth considering:** do not quote a rung whose fair value
-   is further from the market mid than the forecast's own uncertainty
-   explains (open-questions Q14). It is not built. It is a strategy
-   decision for you, and the limits already bound the loss.
+2. **A guard against quoting where the model and the market disagree.**
+   Built since (decisions D39): a strike is not quoted while its fair is
+   more than 15c from the market. Rerun with it, the same day trades
+   nothing under either queue model. The baseline was 21c to 77c away on
+   seven strikes, 3.480 to 3.510, for the whole recording:
+
+   | strike | largest gap | fair | market mid |
+   |---|---:|---:|---:|
+   | 3.480 | 61.7c | 85.7c | 24c |
+   | 3.485 | 77.2c | 78.7c | 1.5c |
+   | 3.490 | 68.1c | 69.1c | ask only, 1c |
+   | 3.495 | 56.1c | 57.1c | ask only, 1c |
+   | 3.500 | 43.2c | 44.2c | ask only, 1c |
+   | 3.505 | 31.1c | 32.1c | ask only, 1c |
+   | 3.510 | 21.1c | 22.1c | ask only, 1c |
+
+   On the one-sided strikes the only offer was YES at 1c: the market
+   priced them near zero, and the model put them at 22c to 69c. The other
+   ten strikes stayed quoted and drew no fills.
 3. **The inconsistency hunt needs the full day.** Deploy the Step 0
    recorder and rerun this on a week of complete sessions.
 

@@ -24,5 +24,6 @@
     "queue": "front_of_queue"
   },
   "replace_threshold": 100,
+  "max_fair_market_gap": 1500,
   "stop_before_close_ms": 300000
 }

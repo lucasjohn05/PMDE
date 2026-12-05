@@ -150,15 +150,12 @@ up on `user_orders` and is cancelled as an orphan.
 **To settle.** Whether a duplicate `client_order_id` is refused. If it is,
 a timed-out create can be retried safely instead of killing.
 
-### Q14. Quoting where the model and the market disagree widely
+### Q14. Quoting where the model and the market disagree widely (closed 2026-12-05)
 
 On 26DEC05 (docs/findings-26dec05.md), with baseline params, the model's
 fair on one rung was about 86c against a market mid near 30c. All the
 backtest's fills came from that rung, with negative 15-minute markouts.
-This is a strategy question, not an API one, but it is open.
-**Assumption.** No guard: the quoter quotes every rung with a trusted
-book, and the per-strike, net and daily loss limits bound the damage.
-**To settle (your call).** Whether to skip a rung, or halt, when
-|fair - mid| exceeds some multiple of the fair's sensitivity to the mean's
-uncertainty. Decide once the gas model's params are in use.
-
+**Decided (you).** Stop quoting a strike while |fair - market mid| exceeds
+a configurable threshold, 15c by default (decisions D39).
+**Still open.** What the guard does on a one-sided book is our choice: see
+D39. Most strikes were one-sided all session on 26DEC05.

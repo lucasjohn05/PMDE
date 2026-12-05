@@ -68,4 +68,17 @@ std::vector<TargetQuote> make_quotes(const Ladder& ladder, std::span<const Strik
                                      std::span<const SizeCenti> positions_centi,
                                      SizeCenti ladder_net_centi, const QuoterConfig& cfg);
 
+// How far the market is from `fair`, as far as the book shows it. With both
+// sides, |fair - mid|. With only a bid, the mid can be no lower than the
+// bid, so the gap is how far the bid is above fair (0 if it is below).
+// With only an ask, how far the ask is below fair. With neither, 0: no
+// evidence of disagreement.
+struct MarketGap {
+    Price gap = 0;
+    std::optional<Price> mid;  // both sides only
+    std::optional<Price> bid;
+    std::optional<Price> ask;
+};
+MarketGap market_gap(const OrderBook& book, Price fair);
+
 }  // namespace mm

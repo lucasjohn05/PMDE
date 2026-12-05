@@ -1,4 +1,4 @@
-{"event":"G","kind":"run","latency_ms":250,"mode":"replay","params":{"df":null,"mean":3.4825,"mean_se":0.0,"sigma":0.004},"queue":"front_of_queue","t":0}
+{"event":"G","fees":{"fee_multiplier_ppm":1000000,"fee_type":"quadratic","maker_rate_ppm":0,"series":"KXAAAGASD","taker_rate_ppm":70000},"kind":"run","latency_ms":250,"mode":"replay","params":{"df":null,"mean":3.4825,"mean_se":0.0,"sigma":0.004},"queue":"front_of_queue","t":0}
 {"event":"G","kind":"fair","rungs":[{"fair":7299,"market":"G-3.480","p_above":0.7298965009987699,"sensitivity":0,"strike_e4":34800}],"t":1000}
 {"ask":null,"bid":null,"fair":7299,"half_spread":200,"kind":"quote","market":"G-3.480","size":5,"skew":0,"t":1000}
 {"ask":4000,"ask_size_centi":500,"bid":3800,"bid_size_centi":1000,"kind":"top","market":"G-3.480","t":1000,"trusted":true}
@@ -20,7 +20,7 @@
 {"client_id":"replay-4","kind":"cancel_ack","market":"G-3.485","t":2250}
 {"client_id":"replay-5","kind":"place","market":"G-3.485","price":4400,"side":"sell","size":5,"t":2250}
 {"client_id":"replay-5","kind":"ack","market":"G-3.485","t":2500}
-{"client_id":"replay-1","fee_e4":300,"kind":"fill","maker":true,"market":"G-3.480","position_after_centi":500,"price":3900,"side":"buy","size_centi":500,"t":3000}
+{"client_id":"replay-1","fee_e4":0,"kind":"fill","maker":true,"market":"G-3.480","position_after_centi":500,"price":3900,"side":"buy","size_centi":500,"t":3000}
 {"ask":7400,"bid":3900,"fair":7299,"half_spread":200,"kind":"quote","market":"G-3.480","size":5,"skew":-125,"t":3000}
 {"client_id":"replay-6","kind":"place","market":"G-3.480","price":3900,"side":"buy","size":5,"t":3000}
 {"client_id":"replay-2","kind":"cancel","market":"G-3.480","t":3000}

@@ -225,6 +225,28 @@ Output Strategy::requote(TimeMs ts) {
         }
         targets = make_quotes(ladder_, fairs_, sensitivity_, positions,
                               inventory_.ladder_net_centi(), cfg_.quoter);
+        for (std::size_t i = 0; i < rungs.size(); ++i) {
+            if (!rungs[i].book.trusted()) {
+                continue;  // not quoted anyway; the skip state waits for a book
+            }
+            const Price fair = fairs_[i].fair;
+            const MarketGap g = market_gap(rungs[i].book, fair);
+            const bool skip = g.gap > cfg_.max_fair_market_gap;
+            const bool was = skipping_.count(rungs[i].market) > 0;
+            if (skip != was) {
+                out.logs.push_back(SkipLog{ts, rungs[i].market, rungs[i].strike, skip, fair, g,
+                                           cfg_.max_fair_market_gap});
+                if (skip) {
+                    skipping_.insert(rungs[i].market);
+                } else {
+                    skipping_.erase(rungs[i].market);
+                }
+            }
+            if (skip) {
+                targets[i].bid.reset();
+                targets[i].ask.reset();
+            }
+        }
     }
     for (std::size_t i = 0; i < rungs.size(); ++i) {
         const std::string& market = rungs[i].market;

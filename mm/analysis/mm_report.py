@@ -330,6 +330,34 @@ def violations(run):
     return [r for r in run.records if r["kind"] == "violation"]
 
 
+def gap_skips(run):
+    """Rungs not quoted because fair and market were too far apart.
+
+    One row per market: the number of skips (a `skip` line starts one, the
+    next `skip_end` or the end of the log ends it), the seconds skipped,
+    and the largest gap at a skip's start, in bps.
+    """
+    rows = {}
+    open_since = {}
+    for rec in run.records:
+        k = rec["kind"]
+        if k not in ("skip", "skip_end"):
+            continue
+        m = rec["market"]
+        row = rows.setdefault(m, {"market": m, "skips": 0, "seconds": 0.0, "max_gap": 0,
+                                  "fair": None, "mid": None})
+        if k == "skip" and m not in open_since:
+            open_since[m] = rec["t"]
+            row["skips"] += 1
+            if rec["gap"] >= row["max_gap"]:
+                row.update(max_gap=rec["gap"], fair=rec["fair"], mid=rec["mid"])
+        elif k == "skip_end" and m in open_since:
+            row["seconds"] += (rec["t"] - open_since.pop(m)) / 1000
+    for m, t in open_since.items():
+        rows[m]["seconds"] += (run.end_ms - t) / 1000
+    return [rows[m] for m in sorted(rows)]
+
+
 def report(run):
     """The markdown report."""
     h = run.header
@@ -409,6 +437,22 @@ def report(run):
     out.append("- Kills: " + (", ".join(f"{k['reason']} at {k['t']}" for k in kills) or "none"))
     out.append("- Risk rejects (first of each run of one reason per market and side): "
                + (", ".join(f"{k} {v}" for k, v in sorted(rejects.items())) or "none"))
+
+    skips = gap_skips(run)
+    out += ["", "## Strikes skipped: fair too far from the market", ""]
+    if skips:
+        out += ["A strike is not quoted while |fair - mid| (or what a one-sided book proves "
+                "of it) exceeds the threshold"
+                + (f" ({run.header['max_fair_market_gap'] / 100:g}c)"
+                   if "max_fair_market_gap" in run.header else "") + ".", "",
+                "| market | skips | time skipped | largest gap | fair | mid |",
+                "|---|---:|---:|---:|---:|---:|"]
+        for s in skips:
+            mid = f"{s['mid'] / 100:g}c" if s["mid"] is not None else "one-sided"
+            out.append(f"| {s['market']} | {s['skips']} | {s['seconds']:.0f}s | "
+                       f"{s['max_gap'] / 100:g}c | {s['fair'] / 100:g}c | {mid} |")
+    else:
+        out.append("None.")
 
     v = violations(run)
     out += ["", "## Ladder inconsistencies", "",

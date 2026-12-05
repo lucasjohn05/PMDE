@@ -130,6 +130,23 @@ class ReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.pnl(r.Run(log))
 
+    def test_gap_skips(self):
+        def skip(t, m, kind, gap=0, fair=0, mid=None):
+            return {"t": t, "kind": kind, "market": m, "gap": gap, "fair": fair, "mid": mid}
+        run = r.Run(LOG + [
+            skip(10000, "A", "skip", 2000, 8000, 6000),
+            skip(20000, "A", "skip_end"),
+            skip(50000, "A", "skip", 3000, 9000, 6000),   # open until the end, 200s
+            skip(60000, "B", "skip", 1700, 1300, None),   # one-sided book
+        ])
+        rows = r.gap_skips(run)
+        self.assertEqual([(x["market"], x["skips"], x["seconds"], x["max_gap"]) for x in rows],
+                         [("A", 2, 10 + 150, 3000), ("B", 1, 140, 1700)])
+        text = r.report(run)
+        self.assertIn("| A | 2 | 160s | 30c | 90c | 60c |", text)
+        self.assertIn("| B | 1 | 140s | 17c | 13c | one-sided |", text)
+        self.assertIn("## Strikes skipped", r.report(self.run))
+
     def test_inventory(self):
         rows, mean_net = r.inventory(self.run)
         self.assertEqual(rows, [(2000, "A", 500, 500), (40000, "B", -200, 300)])
@@ -155,15 +172,16 @@ class ReportTest(unittest.TestCase):
 
 class BacktestFixtureTest(unittest.TestCase):
     """The log mm_replay wrote for its end-to-end test: one fill of 5 at
-    39c, a 3c fee, settled Yes. mm_replay printed $3.02; so must we."""
+    39c, no fee (a quadratic series has no maker fee), settled Yes.
+    mm_replay printed $3.05; so must we."""
 
     def test_matches_mm_replay(self):
         run = r.Run(r.read_log(os.path.join(FIXTURES, "backtest_events.jsonl")),
                     r.read_results(os.path.join(FIXTURES, "backtest_markets.json")))
-        self.assertEqual(sum(x["pnl"] for x in r.pnl(run)), 30200)
+        self.assertEqual(sum(x["pnl"] for x in r.pnl(run)), 30500)
         (f,) = r.markouts(run)
         self.assertEqual((f["price"], f["size_centi"], f["settlement"]), (3900, 500, 6100))
-        self.assertEqual(r.equity_curve(run)[-1][1], 30200)
+        self.assertEqual(r.equity_curve(run)[-1][1], 30500)
         self.assertEqual(len(r.violations(run)), 1)
 
 

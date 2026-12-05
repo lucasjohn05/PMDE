@@ -80,6 +80,30 @@ TEST(Quoter, InventorySkewsTheReservation) {
     EXPECT_EQ(q[1].ask, 4200);  // ceil(4175)
 }
 
+TEST(Quoter, MarketGapIsWhatTheBookProves) {
+    auto gap = [](std::vector<test::PxSz> bids, std::vector<test::PxSz> asks, Price fair) {
+        OrderBook b;
+        b.apply(snapshot("M", std::move(bids), std::move(asks)));
+        return market_gap(b, fair);
+    };
+    // Two-sided: |fair - mid|. 26DEC05's 3.480: fair 86c, book 24c/36c.
+    MarketGap g = gap({{2400, 1}}, {{3600, 1}}, 8600);
+    EXPECT_EQ(g.mid, 3000);
+    EXPECT_EQ(g.gap, 5600);
+    EXPECT_EQ(gap({{2400, 1}}, {{3600, 1}}, 2000).gap, 1000) << "fair below the mid";
+    // Bid only: the mid is at least the bid.
+    g = gap({{9700, 1}}, {}, 9000);
+    EXPECT_FALSE(g.mid);
+    EXPECT_EQ(g.bid, 9700);
+    EXPECT_EQ(g.gap, 700) << "the market pays 97c for what we call 90c";
+    EXPECT_EQ(gap({{9700, 1}}, {}, 9900).gap, 0) << "fair above a lone bid: no evidence";
+    // Ask only: the mid is at most the ask.
+    EXPECT_EQ(gap({}, {{300, 1}}, 2000).gap, 1700);
+    EXPECT_EQ(gap({}, {{300, 1}}, 100).gap, 0);
+    // An empty book proves nothing.
+    EXPECT_EQ(gap({}, {}, 5000).gap, 0);
+}
+
 TEST(Quoter, NoQuotesOffAStaleBookAndNoneOutsideTheRange) {
     Ladder l = empty_ladder(3);
     l.apply(BookStale{"R1", 0, "dropped"});
