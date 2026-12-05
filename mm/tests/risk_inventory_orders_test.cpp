@@ -58,6 +58,38 @@ TEST(Risk, WorstCaseCountsOpenOrders) {
     EXPECT_EQ(check_order(order(Side::kBuy, 4000, 3), net, lim), std::nullopt);
 }
 
+TEST(Risk, GrossLimitCountsPositionsAndEveryOpenOrder) {
+    RiskLimits lim;
+    RiskView v = ok_view();
+    EXPECT_EQ(check_order(order(Side::kBuy, 4000, 5), v, lim), std::nullopt) << "no gross limit";
+    lim.max_gross_contracts = 20;
+    v.gross_centi = 1500;  // e.g. 5 held long, 5 short elsewhere, 5 in open orders
+    EXPECT_EQ(check_order(order(Side::kBuy, 4000, 5), v, lim), std::nullopt) << "exactly 20";
+    v.gross_centi = 1501;
+    EXPECT_EQ(check_order(order(Side::kSell, 4000, 5), v, lim), RiskReject::kGrossExposure)
+        << "a sell adds to gross too";
+    EXPECT_STREQ(to_string(RiskReject::kGrossExposure), "gross_exposure");
+}
+
+TEST(Risk, WorstCaseCollateral) {
+    RiskLimits lim;  // 25 per strike, 50 net, 1c to 99c
+    // 17 strikes: 17 x 25 held + 2 x 50 in open orders, at 99c.
+    EXPECT_EQ(worst_case_collateral(lim, 17), Money{525} * 9900);
+    // The small profile: 17 x 5 + 2 x 10 = 105 contracts, $103.95, unless
+    // the gross limit caps it at 20: $19.80.
+    lim.max_position_per_strike = 5;
+    lim.max_net_exposure = 10;
+    EXPECT_EQ(worst_case_collateral(lim, 17), Money{105} * 9900);
+    lim.max_gross_contracts = 20;
+    EXPECT_EQ(worst_case_collateral(lim, 17), 198'000);
+    EXPECT_EQ(worst_case_collateral(lim, 1), Money{20} * 9900) << "1 x 5 + 2 x 10 = 25 > 20";
+    // A wider price band costs more per contract: a 98c bid or 2c offer
+    // costs at most 98c; a 1c offer (NO at 99c) costs 99c.
+    lim.min_price = 200;
+    lim.max_price = 9800;
+    EXPECT_EQ(worst_case_collateral(lim, 17), Money{20} * 9800);
+}
+
 TEST(Inventory, CashPositionsAndSettlement) {
     Inventory inv;
     inv.apply_fill("A", Side::kBuy, 4000, 1000, 100);  // pay $4.00 for 10, fee 1c

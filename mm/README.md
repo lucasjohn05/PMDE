@@ -125,8 +125,23 @@ Stopping: `touch KILL` (or `--kill-file PATH`), Ctrl-C, or SIGTERM. Each
 cancels every order and exits after the cancels are confirmed (exit 3 if
 some were not within 10 s: check the website). It also stops by itself at
 the daily loss cap, at the market's close, and if it ever loses track of
-an order. Risk limits are in `config/ladder-mm.json` and are checked
-before every order (`core/risk.h`).
+an order. Risk limits are checked before every order (`core/risk.h`).
+
+### Limits profiles
+
+`config/ladder-mm.json` holds named limits profiles, and `"profile"` picks
+the active one. `--limits NAME` overrides it for one run.
+
+| profile | per order | per strike | net | gross | daily loss cap | worst-case collateral, 17 strikes |
+|---|---:|---:|---:|---:|---:|---:|
+| `small` (default) | 2 | 5 | 10 | 20 | $8 | $19.80 |
+| `full` | 5 | 25 | 50 | none | $25 | $519.75 |
+
+At startup `mm_live` reads the balance and computes the most cash the
+active limits could commit on this ladder: every contract held and every
+open order fully funded at up to 99c, with no netting. `--live` refuses
+to start if that is more than the balance. Switch to `full` only after
+depositing enough to cover it.
 
 ## Build and test
 

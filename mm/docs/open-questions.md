@@ -159,3 +159,18 @@ backtest's fills came from that rung, with negative 15-minute markouts.
 a configurable threshold, 15c by default (decisions D39).
 **Still open.** What the guard does on a one-sided book is our choice: see
 D39. Most strikes were one-sided all session on 26DEC05.
+
+### Q15. How much collateral Kalshi holds for our positions and orders
+
+`mm_live` refuses `--live` when the worst-case collateral of the active
+limits is over the balance (decisions D40). How Kalshi computes
+collateral is not documented in what was read. In particular, it is not
+known whether a resting sell of YES we hold reserves cash, or whether
+offsetting positions on one event are netted. The event object carries
+`collateral_return_type: "DIRECNET"` (KXAAAGASD-26DEC05), undocumented in
+what was read.
+**Assumption.** No netting at all: every contract held and every open
+order is fully funded at up to 99c. This can only overstate collateral.
+**To settle.** Kalshi's margin and collateral docs, or the balance moves
+around the first live orders and fills.
+

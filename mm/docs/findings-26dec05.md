@@ -38,7 +38,7 @@ this ladder look internally consistent.
 
 ## Backtest: both bounds on paper fills
 
-`config/ladder-mm.json` limits: 5 contracts an order, 25 per strike, 50
+Limits (now the `full` profile, decisions D40): 5 contracts an order, 25 per strike, 50
 net, $25 daily loss cap.
 
 | | front_of_queue (optimistic) | through_only (pessimistic) |
@@ -100,6 +100,11 @@ pessimistic run filled more contracts on 3.480.
    recorder and rerun this on a week of complete sessions.
 
 ## Reproduce
+
+The table above predates the fair-market gap guard (D39) and the limits
+profiles (D40). To reproduce it, pass `--limits full` and a config with
+`"max_fair_market_gap": 10000`. The commands below, with the checked-in
+config, give the guarded result: no fills.
 
 ```
 python -m analysis.fetch_trades KXAAAGASD-26DEC05 --out data/mm   # trades, markets, series

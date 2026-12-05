@@ -1,5 +1,7 @@
 #include "core/risk.h"
 
+#include <algorithm>
+
 namespace mm {
 
 const char* to_string(RiskReject r) {
@@ -16,6 +18,8 @@ const char* to_string(RiskReject r) {
             return "strike_position";
         case RiskReject::kNetExposure:
             return "net_exposure";
+        case RiskReject::kGrossExposure:
+            return "gross_exposure";
         case RiskReject::kDailyLoss:
             return "daily_loss";
     }
@@ -55,7 +59,21 @@ std::optional<RiskReject> check_order(const PlaceOrder& o, const RiskView& v,
     if (net_worst > net_max || net_worst < -net_max) {
         return RiskReject::kNetExposure;
     }
+    if (limits.max_gross_contracts &&
+        v.gross_centi + order > SizeCenti{*limits.max_gross_contracts} * 100) {
+        return RiskReject::kGrossExposure;
+    }
     return std::nullopt;
+}
+
+Money worst_case_collateral(const RiskLimits& limits, std::size_t strikes) {
+    const Money per_contract = std::max<Money>(limits.max_price, kMaxPrice - limits.min_price);
+    Money contracts = static_cast<Money>(strikes) * limits.max_position_per_strike +
+                      Money{2} * limits.max_net_exposure;
+    if (limits.max_gross_contracts) {
+        contracts = std::min<Money>(contracts, *limits.max_gross_contracts);
+    }
+    return contracts * per_contract;  // bps x contracts = 1e-4 dollars
 }
 
 }  // namespace mm

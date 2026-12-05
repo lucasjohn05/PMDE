@@ -1,8 +1,13 @@
 // mm_live: quotes one KXAAAGASD event live, or (the default) pretends to.
 //
-//   mm_live --params EVENT.params.json --log events.jsonl
-//           [--config config/ladder-mm.json] [--env prod|demo] [--kill-file KILL]
+//   mm_live --params EVENT.params.json --config config/ladder-mm.json --log events.jsonl
+//           [--limits small|full] [--env prod|demo] [--kill-file KILL]
 //           [--dry-run | --live]
+//
+// The limits are the config's active profile ("small" by default), or
+// --limits. At startup the worst-case collateral those limits allow on
+// this ladder (core/risk.h, worst_case_collateral) is compared with the
+// account balance: --live refuses to start if it is larger.
 //
 // --dry-run is the default and sends nothing: its REST client is read-only
 // and orders go to the fill simulator, filled by live trades (README,
@@ -18,6 +23,7 @@
 
 #include <algorithm>
 #include <csignal>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -76,9 +82,14 @@ int run(const app::Args& args) {
     const std::string rest_url = env == "prod" ? io::kProductionRestUrl : io::kDemoRestUrl;
     const std::string ws_url = env == "prod" ? io::kProductionWsUrl : io::kDemoWsUrl;
 
-    io::Config cfg;
-    if (auto path = args.get("config")) {
-        cfg = load_file<io::Config>(*path, io::load_config);
+    // Required: without it the limits would be the code's defaults, not a
+    // profile anyone chose.
+    io::Config cfg = load_file<io::Config>(args.require("config"), io::load_config);
+    if (auto l = args.get("limits")) {
+        cfg.use_limits(*l);
+    }
+    if (cfg.limits_profile.empty()) {
+        throw std::runtime_error("the config has no risk profiles");
     }
     const ModelParams params = load_file<ModelParams>(args.require("params"), io::load_params);
 
@@ -122,6 +133,25 @@ int run(const app::Args& args) {
         }
         return out;
     };
+    // Can the account fund the worst case these limits allow? Live, the
+    // balance is all free: positions and resting orders must be zero.
+    const Money worst = worst_case_collateral(cfg.strategy.risk, tickers.size());
+    const Money balance = reader.balance().cash;
+    const bool fits = worst <= balance;
+    auto money = [](Money m) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "$%lld.%02lld", static_cast<long long>(m / 10000),
+                      static_cast<long long>(m % 10000 / 100));
+        return std::string(buf);
+    };
+    std::cerr << "mm_live: limits \"" << cfg.limits_profile << "\": worst-case collateral "
+              << money(worst) << " on " << tickers.size() << " strikes, balance " << money(balance)
+              << (fits ? "" : ": DOES NOT FIT") << "\n";
+    if (live && !fits) {
+        throw std::runtime_error("worst-case collateral " + money(worst) + " for limits \"" +
+                                 cfg.limits_profile + "\" is over the balance " + money(balance) +
+                                 ": use smaller limits or deposit");
+    }
     if (live) {
         // Start from a clean slate, so the inventory matches the exchange.
         if (const auto held = ladder_positions(); !held.empty()) {
@@ -156,6 +186,12 @@ int run(const app::Args& args) {
                    {"latency_ms", cfg.fill_sim.latency_ms},
                    {"fees", io::to_json(fees)},
                    {"max_fair_market_gap", cfg.strategy.max_fair_market_gap},
+                   {"limits", io::limits_json(cfg)},
+                   {"collateral",
+                    {{"worst_e4", worst},
+                     {"balance_e4", balance},
+                     {"strikes", tickers.size()},
+                     {"fits", fits}}},
                    {"params",
                     {{"mean", params.mean},
                      {"sigma", params.sigma},
@@ -279,7 +315,8 @@ int run(const app::Args& args) {
 
 int main(int argc, char** argv) {
     try {
-        const mm::app::Args args(argc, argv, {"params", "config", "log", "env", "kill-file"},
+        const mm::app::Args args(argc, argv,
+                                 {"params", "config", "log", "env", "kill-file", "limits"},
                                  {"live", "dry-run"});
         return run(args);
     } catch (const std::exception& e) {

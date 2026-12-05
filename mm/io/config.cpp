@@ -76,30 +76,62 @@ Config load_config(std::istream& in) {
     if (auto q = j.find("quoter"); q != j.end()) {
         only_keys(*q, "quoter",
                   {"base_half_spread", "uncertainty_mult", "max_half_spread", "skew_per_contract",
-                   "ladder_skew_per_contract", "size", "min_price", "max_price"});
+                   "ladder_skew_per_contract", "min_price", "max_price"});
         QuoterConfig& qc = s.quoter;
         read_int(*q, "base_half_spread", qc.base_half_spread, 1, kMaxPrice);
         read_double(*q, "uncertainty_mult", qc.uncertainty_mult, 0, 100);
         read_int(*q, "max_half_spread", qc.max_half_spread, 1, kMaxPrice);
         read_int(*q, "skew_per_contract", qc.skew_per_contract, 0, kMaxPrice);
         read_int(*q, "ladder_skew_per_contract", qc.ladder_skew_per_contract, 0, kMaxPrice);
-        read_int(*q, "size", qc.size, 1, 1000);
         read_int(*q, "min_price", qc.min_price, kTick, kMaxPrice - kTick);
         read_int(*q, "max_price", qc.max_price, kTick, kMaxPrice - kTick);
     }
     if (auto r = j.find("risk"); r != j.end()) {
-        only_keys(*r, "risk",
-                  {"max_order_size", "max_position_per_strike", "max_net_exposure",
-                   "daily_loss_cap_dollars", "min_price", "max_price"});
-        RiskLimits& rl = s.risk;
-        read_int(*r, "max_order_size", rl.max_order_size, 1, 1000);
-        read_int(*r, "max_position_per_strike", rl.max_position_per_strike, 0, 100000);
-        read_int(*r, "max_net_exposure", rl.max_net_exposure, 0, 100000);
-        std::int64_t cap_dollars = rl.daily_loss_cap / 10000;
-        read_int(*r, "daily_loss_cap_dollars", cap_dollars, 0, 1000000);
-        rl.daily_loss_cap = cap_dollars * 10000;
-        read_int(*r, "min_price", rl.min_price, kTick, kMaxPrice - kTick);
-        read_int(*r, "max_price", rl.max_price, kTick, kMaxPrice - kTick);
+        only_keys(*r, "risk", {"profile", "profiles", "min_price", "max_price", "comment"});
+        Price min_price = kTick, max_price = kMaxPrice - kTick;
+        read_int(*r, "min_price", min_price, kTick, kMaxPrice - kTick);
+        read_int(*r, "max_price", max_price, kTick, kMaxPrice - kTick);
+        const auto ps = r->find("profiles");
+        if (ps == r->end() || !ps->is_object() || ps->empty()) {
+            throw std::invalid_argument("risk: \"profiles\" must name at least one profile");
+        }
+        for (const auto& [name, p] : ps->items()) {
+            const std::string where = "risk.profiles." + name;
+            only_keys(p, where,
+                      {"quote_size", "max_order_size", "max_position_per_strike",
+                       "max_net_exposure", "max_gross_contracts", "daily_loss_cap_dollars"});
+            for (const char* key : {"quote_size", "max_order_size", "max_position_per_strike",
+                                    "max_net_exposure", "daily_loss_cap_dollars"}) {
+                if (!p.contains(key)) {
+                    throw std::invalid_argument(where + ": " + key + " is required");
+                }
+            }
+            LimitsProfile lp;
+            RiskLimits& rl = lp.limits;
+            read_int(p, "quote_size", lp.quote_size, 1, 1000);
+            read_int(p, "max_order_size", rl.max_order_size, 1, 1000);
+            read_int(p, "max_position_per_strike", rl.max_position_per_strike, 0, 100000);
+            read_int(p, "max_net_exposure", rl.max_net_exposure, 0, 100000);
+            if (p.contains("max_gross_contracts")) {
+                Contracts g = 0;
+                read_int(p, "max_gross_contracts", g, 0, 1000000);
+                rl.max_gross_contracts = g;
+            }
+            std::int64_t cap_dollars = 0;
+            read_int(p, "daily_loss_cap_dollars", cap_dollars, 0, 1000000);
+            rl.daily_loss_cap = cap_dollars * 10000;
+            rl.min_price = min_price;
+            rl.max_price = max_price;
+            if (lp.quote_size > rl.max_order_size) {
+                throw std::invalid_argument(where + ": quote_size is over max_order_size");
+            }
+            c.profiles[name] = lp;
+        }
+        const auto active = r->find("profile");
+        if (active == r->end() || !active->is_string()) {
+            throw std::invalid_argument("risk: \"profile\" must name the active profile");
+        }
+        c.use_limits(active->get<std::string>());
     }
     if (auto f = j.find("fill_sim"); f != j.end()) {
         only_keys(*f, "fill_sim", {"latency_ms", "queue"});
@@ -107,6 +139,30 @@ Config load_config(std::istream& in) {
         c.fill_sim.queue = parse_queue_model(f->value("queue", "front_of_queue"));
     }
     return c;
+}
+
+nlohmann::json limits_json(const Config& c) {
+    const RiskLimits& l = c.strategy.risk;
+    return {{"profile", c.limits_profile},
+            {"quote_size", c.strategy.quoter.size},
+            {"max_order_size", l.max_order_size},
+            {"max_position_per_strike", l.max_position_per_strike},
+            {"max_net_exposure", l.max_net_exposure},
+            {"max_gross_contracts",
+             l.max_gross_contracts ? json(*l.max_gross_contracts) : json(nullptr)},
+            {"daily_loss_cap_e4", l.daily_loss_cap},
+            {"min_price", l.min_price},
+            {"max_price", l.max_price}};
+}
+
+void Config::use_limits(const std::string& name) {
+    const auto it = profiles.find(name);
+    if (it == profiles.end()) {
+        throw std::invalid_argument("no limits profile \"" + name + "\" in the config");
+    }
+    limits_profile = name;
+    strategy.risk = it->second.limits;
+    strategy.quoter.size = it->second.quote_size;
 }
 
 QueueModel parse_queue_model(const std::string& name) {

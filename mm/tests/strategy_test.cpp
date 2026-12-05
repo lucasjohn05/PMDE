@@ -106,6 +106,17 @@ TEST(Strategy, TheGapThresholdIsConfigurable) {
     EXPECT_EQ(actions_of<PlaceOrder>(o).size(), 4u);
 }
 
+TEST(Strategy, GrossLimitStopsNewOrdersOnceReached) {
+    StrategyConfig cfg = test::strategy_config();
+    cfg.risk.max_gross_contracts = 10;  // room for two of the four 5-lots
+    Rig r(cfg);
+    const Output o = r.s.on_params(10, params(3.4825));
+    EXPECT_EQ(actions_of<PlaceOrder>(o).size(), 2u);
+    const auto rejects = logs_of<RiskRejectLog>(o);
+    ASSERT_FALSE(rejects.empty());
+    EXPECT_EQ(rejects[0].reason, RiskReject::kGrossExposure);
+}
+
 TEST(Strategy, RefusesToRunWithoutAFeeSchedule) {
     EXPECT_THROW(Strategy{StrategyConfig{}}, std::invalid_argument);
 }

@@ -10,27 +10,59 @@
 namespace mm::io {
 namespace {
 
-TEST(Config, TheCheckedInConfigLoads) {
+TEST(Config, TheCheckedInConfigLoadsWithTheSmallProfile) {
     std::ifstream f(std::string(MM_SOURCE_DIR) + "/config/ladder-mm.json");
     ASSERT_TRUE(f);
-    const Config c = load_config(f);
+    Config c = load_config(f);
     EXPECT_EQ(c.series, "KXAAAGASD");
-    EXPECT_GT(c.strategy.risk.daily_loss_cap, 0);
+    EXPECT_EQ(c.limits_profile, "small");
+    const RiskLimits& s = c.strategy.risk;
+    EXPECT_EQ(c.strategy.quoter.size, 2);
+    EXPECT_EQ(s.max_order_size, 2);
+    EXPECT_EQ(s.max_position_per_strike, 5);
+    EXPECT_EQ(s.max_net_exposure, 10);
+    EXPECT_EQ(s.max_gross_contracts, 20);
+    EXPECT_EQ(s.daily_loss_cap, 8 * 10000);
+    EXPECT_LE(worst_case_collateral(s, 17), 25 * 10000) << "fits a $25 account";
+    c.use_limits("full");
+    EXPECT_EQ(c.strategy.quoter.size, 5);
+    EXPECT_EQ(c.strategy.risk.max_position_per_strike, 25);
+    EXPECT_EQ(c.strategy.risk.max_net_exposure, 50);
+    EXPECT_FALSE(c.strategy.risk.max_gross_contracts);
+    EXPECT_EQ(c.strategy.risk.daily_loss_cap, 25 * 10000);
+    EXPECT_EQ(limits_json(c)["profile"], "full");
+    EXPECT_THROW(c.use_limits("huge"), std::invalid_argument);
+}
+
+TEST(Config, ProfilesSpellOutEveryLimit) {
+    const std::string p = R"("quote_size":2,"max_order_size":2,"max_position_per_strike":5,)"
+                          R"("max_net_exposure":10,"daily_loss_cap_dollars":8)";
+    std::istringstream ok(R"({"risk":{"profile":"a","profiles":{"a":{)" + p + "}}}}");
+    EXPECT_EQ(load_config(ok).strategy.risk.max_net_exposure, 10);
+    std::istringstream missing(
+        R"({"risk":{"profile":"a","profiles":{"a":{"quote_size":2,"max_order_size":2}}}})");
+    EXPECT_THROW(load_config(missing), std::invalid_argument);
+    std::istringstream unknown_active(R"({"risk":{"profile":"b","profiles":{"a":{)" + p + "}}}}");
+    EXPECT_THROW(load_config(unknown_active), std::invalid_argument);
+    std::istringstream too_big(
+        R"({"risk":{"profile":"a","profiles":{"a":{"quote_size":3,"max_order_size":2,)"
+        R"("max_position_per_strike":5,"max_net_exposure":10,"daily_loss_cap_dollars":8}}}})");
+    EXPECT_THROW(load_config(too_big), std::invalid_argument) << "quotes the risk check refuses";
+    std::istringstream flat(R"({"risk":{"max_order_size":5}})");
+    EXPECT_THROW(load_config(flat), std::invalid_argument) << "limits only come in a profile";
 }
 
 TEST(Config, OverridesAndRejectsUnknownKeys) {
-    std::istringstream in(
-        R"({"quoter":{"size":2,"uncertainty_mult":0.5},"risk":{"daily_loss_cap_dollars":10},)"
-        R"("fill_sim":{"queue":"through_only","latency_ms":100}})");
+    std::istringstream in(R"({"quoter":{"base_half_spread":300,"uncertainty_mult":0.5},)"
+                          R"("fill_sim":{"queue":"through_only","latency_ms":100}})");
     const Config c = load_config(in);
-    EXPECT_EQ(c.strategy.quoter.size, 2);
+    EXPECT_EQ(c.strategy.quoter.base_half_spread, 300);
     EXPECT_DOUBLE_EQ(c.strategy.quoter.uncertainty_mult, 0.5);
-    EXPECT_EQ(c.strategy.risk.daily_loss_cap, 100000);
     EXPECT_EQ(c.fill_sim.queue, QueueModel::kThroughOnly);
     EXPECT_EQ(c.fill_sim.latency_ms, 100);
     std::istringstream typo(R"({"risk":{"max_positon_per_strike":5}})");
     EXPECT_THROW(load_config(typo), std::invalid_argument);
-    std::istringstream range(R"({"quoter":{"size":0}})");
+    std::istringstream range(R"({"quoter":{"base_half_spread":0}})");
     EXPECT_THROW(load_config(range), std::invalid_argument);
 }
 

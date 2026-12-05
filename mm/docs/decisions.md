@@ -511,3 +511,37 @@ Skipping every one-sided book (it would stop quoting the wings).
 Halting the whole ladder on one disagreement (the other strikes may be
 fine; the limits already bound the ladder).
 
+## D40. Limits profiles, and a collateral check before going live
+
+**What.** Risk limits live only in named profiles in
+`config/ladder-mm.json` ("risk": {"profile", "profiles"}), with every limit
+spelled out. The checked-in default is `small`: 2 per order, 5 per
+strike, 10 net, 20 gross, $8 daily loss cap, quotes of 2. `full` is the
+old limits: 5, 25, 50, no gross limit, $25, quotes of 5. `--limits`
+switches profile for one run. `mm_live` now requires `--config`. At
+startup it computes `worst_case_collateral` (core/risk.h) and compares it
+with the balance. With `--live` it refuses to start if the worst case is
+larger. The figures are logged either way.
+**The bound.** Per strike, position plus open buys is at most S, and
+position minus open sells at least -S. So no strike holds more than S
+contracts, and the ladder holds at most n x S. Each side's open orders
+count toward the net limit N, so open orders total at most 2N. With every
+contract held and every order fully funded at up to 99c (no netting,
+Q15), the worst case is 0.99 x (n x S + 2N), capped at 0.99 x the gross
+limit if there is one.
+**The gross limit is new, and your call.** Your small profile without it
+is 0.99 x (17 x 5 + 2 x 10) = $103.95 on a 17-strike ladder. The net
+limit does not bound gross: long 5 on nine strikes and short 5 on eight
+is net +5 and holds 85 contracts. So the check would refuse `--live` on
+$25. `max_gross_contracts` (contracts held, plus every open order on both
+sides, ladder-wide) is a fifth pre-send check. At 20 it puts the worst
+case at $19.80, leaving $5.20 of the $25. Remove it from `small` and
+`--live` refuses until the balance covers $103.95.
+**Why the quote size moved into the profile.** A 5-contract quote under a
+2-contract order limit would be refused every time. The config refuses a
+quote size over the profile's order limit.
+**Rejected.** Fewer strikes to fit the balance (which strikes would
+change with the market; the gross limit adapts). Checking the
+collateral in dry run too (a dry run commits nothing; it prints the
+figures, so you see whether --live would start).
+

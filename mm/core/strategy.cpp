@@ -162,6 +162,10 @@ RiskView Strategy::risk_view(const std::string& market, Side side) const {
     v.open_same_side_centi = orders_.open_centi(market, side);
     v.ladder_net_centi = inventory_.ladder_net_centi();
     v.open_side_total_centi = orders_.open_centi(side);
+    v.gross_centi = orders_.open_centi(Side::kBuy) + orders_.open_centi(Side::kSell);
+    for (const auto& [m, p] : inventory_.positions()) {
+        v.gross_centi += std::abs(p.yes_centi);
+    }
     v.pnl = pnl();
     return v;
 }

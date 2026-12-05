@@ -14,7 +14,8 @@
 //             [--queue front_of_queue|through_only] --log events.jsonl
 //
 // --queue overrides the config's fill_sim.queue, so both bounds on the
-// paper fills can be run from one config.
+// paper fills can be run from one config. --limits picks a limits profile
+// other than the config's.
 //
 // --markets supplies results (to settle at the end) and close times (to
 // stop quoting stop_before_close_ms before the close).
@@ -221,6 +222,9 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
     if (auto q = args.get("queue")) {
         cfg.fill_sim.queue = io::parse_queue_model(*q);
     }
+    if (auto l = args.get("limits")) {
+        cfg.use_limits(*l);
+    }
     const io::SeriesFees fees = load_fees(args);
     if (fees.series != cfg.series) {
         throw std::runtime_error("--series is " + fees.series + ", the config's series is " +
@@ -273,6 +277,7 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
                      {"latency_ms", cfg.fill_sim.latency_ms},
                      {"fees", io::to_json(fees)},
                      {"max_fair_market_gap", cfg.strategy.max_fair_market_gap},
+                     {"limits", io::limits_json(cfg)},
                      {"params",
                       {{"mean", params.mean},
                        {"sigma", params.sigma},
@@ -334,7 +339,7 @@ int main(int argc, char** argv) {
     try {
         const mm::app::Args args(argc, argv,
                                  {"session", "series", "trades", "episodes", "params", "markets",
-                                  "config", "log", "queue"},
+                                  "config", "log", "queue", "limits"},
                                  {});
         std::ifstream session(args.require("session"));
         if (!session) {
