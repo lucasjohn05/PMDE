@@ -18,3 +18,67 @@ Step 3) and reads only that. Until the gas model writes it,
 `analysis/baseline_params.py` writes a naive one (mean = the last published
 AAA value, sigma from recent daily changes) so replay runs end to end.
 **To settle.** The gas model writes the file, or ladder-mm also reads a grid.
+
+### Q2. Do makers pay a fee on a `quadratic` series?
+
+KXAAAGASD's `fee_type` is `quadratic`. The Get Series docs say
+`quadratic_with_maker_fees` is "the General Trading Fees Table with maker
+fees described in the Maker Fees section", implying plain `quadratic` has
+no maker fee. No page says so outright, and the fee schedule PDF was not
+re-read.
+**Assumption.** Makers pay 0.25 x the taker rate (0.0175 x C x P x (1-P),
+rounded up to the cent), as on `quadratic_with_maker_fees` series. This
+overstates cost if the true maker fee is zero, never understates it.
+**To settle.** The fee schedule PDF, or the `fee_cost` on our first live
+maker fill.
+
+### Q3. Fee rounding
+
+The docs (`getting_started/fee_rounding`) compute fees to $0.000001 and
+then charge a rounding fee to align the balance to $0.01 (non-direct
+members). PMDE's `fees.yaml` reads the fee schedule as "round each order's
+fee up to the next cent".
+**Assumption.** Round each order's fee up to the cent: never less than
+either reading.
+**To settle.** Compare `fee_cost` on live fills.
+
+### Q4. What `post_only` does
+
+The V2 create-order schema has `post_only: boolean` with no description.
+**Assumption.** A post-only order that would cross is rejected, not
+repriced. The quoter never sends a price that crosses the book it sees,
+whatever `post_only` does, so neither reading changes behaviour.
+**To settle.** One demo order (needs demo keys, see Q6).
+
+### Q5. Exchange schedule time zone
+
+`/exchange/schedule` shows a Thursday gap from 03:00 to 05:00 and gives no
+time zone.
+**Assumption.** ET. Under either reading it does not overlap the ladder's
+session (13:00Z to 04:59Z).
+
+### Q6. Demo environment keys
+
+Kalshi's demo REST and WS endpoints exist
+(`https://external-api.demo.kalshi.co/trade-api/v2`), but "demo API keys only
+work against demo endpoints", and no demo key is configured here.
+**Assumption.** Order create and cancel are tested against a local HTTP
+server in CI. The demo run is a checklist item before going live.
+
+### Q7. Late-added rungs
+
+Kalshi adds rungs during the day when the price nears the edge of the
+ladder (30 of 234 national events in 2026, per the gas research). A late
+rung has no fair value until it is seen, and its book starts later than
+the others.
+**Assumption.** The ladder is the set of rungs seen so far. A new rung
+joins the ladder on its first snapshot. Consistency checks and quoting
+cover whatever rungs have trusted books.
+
+### Q8. The clock skew between `recv_ms` and `ts_ms`
+
+In a 60 s local smoke recording, `recv_ms` ran about 2.7 s behind `ts_ms`.
+**Assumption.** Book replay is ordered by line order, and trades (Kalshi's
+clock) are matched against `ts_ms` (also Kalshi's clock). Records without
+`ts_ms` (snapshots, stale markers) take the last `ts_ms` seen on that
+connection.

@@ -39,3 +39,29 @@ OpenSSL for TLS and with zlib off, so it adds no fifth dependency.
 a silent narrowing is exactly the bug it catches.
 **Rejected.** Global `-Werror`: a new compiler warning in a dependency would
 break the build for nothing we control.
+
+## D5. Scope: the national ladder only
+
+**What.** ladder-mm trades `KXAAAGASD` and nothing else.
+**Why.** It is the only gas *ladder* Kalshi lists (docs/contract.md): the
+state ladders stopped after 2026-11-14. The state change-bucket markets are
+a different contract with different rules.
+**Rejected.** Quoting the state buckets as well: a second contract
+mapping, for markets that mostly trade in the minutes after the open.
+
+## D6. Paper fills come from REST trades, not a recorded trade stream
+
+**What.** PMDE records books only. Paper fills use trades fetched from
+`GET /markets/trades` after the session (`created_time` in microseconds,
+`taker_book_side` for direction).
+**Why.** Step 0 had to start recording the same day. Trades are a public,
+permanent record, and fetching them later loses nothing. Book deltas are
+not kept anywhere.
+**Rejected.** Adding the `trade` channel to PMDE's capture: more Go
+changes, for data that REST already keeps.
+
+## D7. Fees: charge the maker fee and round up to the cent until confirmed
+
+**What.** P&L charges makers 0.0175 x C x P x (1-P), rounded up to the
+cent per order (open-questions Q2, Q3).
+**Why.** Either error should make results look worse, not better.
