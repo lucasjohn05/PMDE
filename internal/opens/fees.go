@@ -6,8 +6,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/lucasjohn05/pmde/internal/analysis"
 	"github.com/lucasjohn05/pmde/internal/kalshi"
@@ -99,16 +99,15 @@ func LoadFees(feesPath, dir string) (*Fees, error) {
 // LatestSnapshot finds the newest series snapshot under dir. path is ""
 // if there is none.
 func LatestSnapshot(dir string) (path, day string, err error) {
-	names, err := filepath.Glob(filepath.Join(dir, seriesDir, "*.jsonl"))
+	names, err := storage.ListSegments(filepath.Join(dir, seriesDir), ".jsonl") // sorted: YYYY-MM-DD sorts by date
 	if err != nil {
 		return "", "", fmt.Errorf("opens: %w", err)
 	}
 	if len(names) == 0 {
 		return "", "", nil
 	}
-	slices.Sort(names) // YYYY-MM-DD sorts by date
-	path = names[len(names)-1]
-	return path, filepath.Base(path)[:len(filepath.Base(path))-len(".jsonl")], nil
+	latest := names[len(names)-1]
+	return filepath.Join(dir, seriesDir, latest), strings.TrimSuffix(latest, ".jsonl"), nil
 }
 
 // TakerFeeBps is the taker fee on one order of sizeCenti hundredths of

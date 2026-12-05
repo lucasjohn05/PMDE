@@ -3,6 +3,7 @@ package storage
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -77,5 +78,36 @@ func TestWriteJSONLReplacesAtomically(t *testing.T) {
 	}
 	if len(entries) != 1 {
 		t.Errorf("%d files left in the directory, want only rows.jsonl", len(entries))
+	}
+}
+
+// TestAppenderRecoversFromWriteError: after a failed write, the next
+// Append reopens the file; the error says how many records were lost.
+func TestAppenderRecoversFromWriteError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.jsonl")
+	a, _, err := OpenAppender(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Append(jsonlRec{N: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	a.seg.f.Close()
+	a.Append(jsonlRec{N: 2})
+	if err := a.Flush(); err == nil || !strings.Contains(err.Error(), "1 buffered record(s) lost") {
+		t.Fatalf("Flush on a failed file: %v", err)
+	}
+	if err := a.Append(jsonlRec{N: 3}); err != nil {
+		t.Fatalf("Append after the error: %v", err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadJSONL[jsonlRec](path)
+	if err != nil || len(got) != 2 || got[0].N != 1 || got[1].N != 3 {
+		t.Fatalf("records = %+v, %v; want 1 and 3", got, err)
 	}
 }

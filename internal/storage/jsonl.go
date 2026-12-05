@@ -24,24 +24,43 @@ func OpenAppender(path string) (a *Appender, cut int64, err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, 0, fmt.Errorf("storage: %w", err)
 	}
-	f, cut, err := openSegment(path)
+	a = &Appender{seg: segment{path: path}}
+	cut, err = a.open()
 	if err != nil {
-		return nil, 0, fmt.Errorf("storage: opening %s: %w", path, err)
+		return nil, 0, err
 	}
-	return &Appender{seg: segment{path: path, f: f, w: bufio.NewWriter(f)}}, cut, nil
+	return a, cut, nil
+}
+
+func (a *Appender) open() (int64, error) {
+	f, cut, err := openSegment(a.seg.path)
+	if err != nil {
+		return 0, fmt.Errorf("storage: opening %s: %w", a.seg.path, err)
+	}
+	a.seg.f, a.seg.w = f, bufio.NewWriter(f)
+	return cut, nil
 }
 
 // Path is the file the Appender writes.
 func (a *Appender) Path() string { return a.seg.path }
 
-// Append buffers rec as one line.
+// Append buffers rec as one line. After a write error the Appender
+// reopens its file on the next Append (segment.drop): the records
+// buffered when the write failed are lost, and their count is in the
+// error.
 func (a *Appender) Append(rec any) error {
 	line, err := json.Marshal(rec)
 	if err != nil {
 		return fmt.Errorf("storage: encoding a record for %s: %w", a.seg.path, err)
 	}
+	if a.seg.f == nil {
+		if _, err := a.open(); err != nil {
+			return err
+		}
+	}
+	a.seg.pending++
 	if _, err := a.seg.w.Write(append(line, '\n')); err != nil {
-		return fmt.Errorf("storage: writing %s: %w", a.seg.path, err)
+		return a.fail("writing", err)
 	}
 	a.seg.dirty = true
 	return nil
@@ -50,23 +69,35 @@ func (a *Appender) Append(rec any) error {
 // Flush writes out what is buffered and fsyncs, if anything was appended
 // since the last Flush.
 func (a *Appender) Flush() error {
-	if !a.seg.dirty {
+	if a.seg.f == nil || !a.seg.dirty {
 		return nil
 	}
 	if err := a.seg.w.Flush(); err != nil {
-		return fmt.Errorf("storage: writing %s: %w", a.seg.path, err)
+		return a.fail("writing", err)
 	}
 	if err := a.seg.f.Sync(); err != nil {
-		return fmt.Errorf("storage: syncing %s: %w", a.seg.path, err)
+		return a.fail("syncing", err)
 	}
-	a.seg.dirty = false
+	a.seg.dirty, a.seg.pending = false, 0
 	return nil
+}
+
+func (a *Appender) fail(what string, err error) error {
+	n := a.seg.pending
+	a.seg.drop()
+	a.seg.lost = 0 // reported here, not kept
+	return fmt.Errorf("storage: %s %s (%d buffered record(s) lost): %w", what, a.seg.path, n, err)
 }
 
 // Close flushes and closes the file.
 func (a *Appender) Close() error {
 	err := a.Flush()
-	if cerr := a.seg.f.Close(); err == nil && cerr != nil {
+	if a.seg.f == nil {
+		return err
+	}
+	f := a.seg.f
+	a.seg.f, a.seg.w = nil, nil
+	if cerr := f.Close(); err == nil && cerr != nil {
 		err = fmt.Errorf("storage: closing %s: %w", a.seg.path, cerr)
 	}
 	return err

@@ -1,6 +1,9 @@
 package opens
 
 import (
+	"bytes"
+	"compress/gzip"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -86,5 +89,22 @@ func TestLoadQuoters(t *testing.T) {
 	}
 	if got, _ := LoadQuoters(dir, time.UnixMilli(open+1), time.UnixMilli(open+2), DefaultQuoteRule()); len(got) != 0 {
 		t.Errorf("outside the period: %+v", got)
+	}
+
+	// Compressed in place: mid-compression (both files) and after, the
+	// day is read once.
+	plain := filepath.Join(dir, eventsDir, "Q", "2026-11-14.jsonl")
+	data, _ := os.ReadFile(plain)
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write(data)
+	zw.Close()
+	os.WriteFile(plain+".gz", gz.Bytes(), 0o644)
+	for _, stage := range []string{"both files", "gzip only"} {
+		got, err := LoadQuoters(dir, time.UnixMilli(open-1), time.UnixMilli(open+1), DefaultQuoteRule())
+		if q := got["Q"]; err != nil || q.Markets != 2 || q.Count() != 1 || q.Quoters[0].SpreadBps != 400 {
+			t.Errorf("%s: %+v, %v", stage, q, err)
+		}
+		os.Remove(plain)
 	}
 }

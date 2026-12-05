@@ -200,17 +200,17 @@ func LoadQuoters(dir string, from, to time.Time, rule QuoteRule) (map[string]Quo
 		if !sd.IsDir() {
 			continue
 		}
-		files, err := os.ReadDir(filepath.Join(dir, eventsDir, sd.Name()))
+		files, err := storage.ListSegments(filepath.Join(dir, eventsDir, sd.Name()), ".jsonl")
 		if err != nil {
 			return nil, err
 		}
 		byMarket := map[string][]EventRecord{}
-		for _, f := range files {
-			day := strings.TrimSuffix(f.Name(), ".jsonl")
-			if f.IsDir() || day == f.Name() || day < lo || day > hi {
+		for _, name := range files {
+			day := strings.TrimSuffix(name, ".jsonl")
+			if day < lo || day > hi {
 				continue
 			}
-			recs, err := storage.ReadJSONL[EventRecord](filepath.Join(dir, eventsDir, sd.Name(), f.Name()))
+			recs, err := storage.ReadJSONL[EventRecord](filepath.Join(dir, eventsDir, sd.Name(), name))
 			if err != nil {
 				return nil, err
 			}

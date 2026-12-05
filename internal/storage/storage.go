@@ -349,6 +349,7 @@ func (w *Writer) appendRecord(s *stream, k kind, day string, rec any) {
 		w.log("storage: encoding a record for %s: %v", seg.path, err) // can't happen for these types
 		return
 	}
+	seg.pending++
 	if _, err := seg.w.Write(append(line, '\n')); err != nil {
 		w.segmentErr(seg, "writing", err)
 		return
@@ -358,6 +359,10 @@ func (w *Writer) appendRecord(s *stream, k kind, day string, rec any) {
 
 func (w *Writer) openSegmentFor(s *stream, k kind, day string) bool {
 	seg := &s.segs[k]
+	if seg.day != day && seg.lost > 0 {
+		w.log("storage: %s: %d record(s) lost to write errors", seg.path, seg.lost)
+		seg.lost = 0
+	}
 	seg.day = day
 	seg.path = filepath.Join(s.dir, day+"."+kindNames[k]+".jsonl")
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
@@ -366,11 +371,12 @@ func (w *Writer) openSegmentFor(s *stream, k kind, day string) bool {
 	}
 	f, cut, err := openSegment(seg.path)
 	if err != nil {
+		seg.lost++ // the record that asked for the file
 		w.segmentErr(seg, "opening", err)
 		return false
 	}
 	if cut > 0 {
-		w.log("storage: %s ended in a partial line (%d bytes, from a crash); cut it off", seg.path, cut)
+		w.log("storage: %s ended in a partial line (%d bytes, from a crash or a failed write); cut it off", seg.path, cut)
 	}
 	seg.f, seg.w = f, bufio.NewWriter(f)
 	return true
@@ -390,27 +396,33 @@ func (w *Writer) flushSegment(seg *segment, sync bool) {
 			return
 		}
 	}
-	seg.dirty, seg.bad = false, false
+	if seg.lost > 0 {
+		w.log("storage: %s is writable again; %d record(s) lost while it wasn't", seg.path, seg.lost)
+	}
+	seg.dirty, seg.bad, seg.pending, seg.lost = false, false, 0, 0
 }
 
 func (w *Writer) closeSegment(seg *segment) {
-	if seg.f == nil {
-		return
-	}
 	w.flushSegment(seg, true)
-	if err := seg.f.Close(); err != nil {
+	if seg.f == nil {
+		return // never opened, or the flush failed and dropped it
+	}
+	f := seg.f
+	seg.f, seg.w, seg.dirty, seg.pending = nil, nil, false, 0
+	if err := f.Close(); err != nil {
 		w.segmentErr(seg, "closing", err)
 	}
-	seg.f, seg.w, seg.dirty = nil, nil, false
 }
 
 // segmentErr logs a file error once until the file works again, so a
-// full disk doesn't log every record.
+// full disk doesn't log every record, and drops the file: the next
+// record for it reopens it (segment.drop).
 func (w *Writer) segmentErr(seg *segment, what string, err error) {
 	if !seg.bad {
 		w.log("storage: %s %s: %v", what, seg.path, err)
 	}
 	seg.bad = true
+	seg.drop()
 }
 
 func (w *Writer) log(format string, args ...any) {

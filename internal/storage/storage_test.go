@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -447,5 +448,47 @@ func TestIndex(t *testing.T) {
 
 	if err := UpdateIndex(dir, map[string]IndexEntry{"kalshi/../x": {Venue: "kalshi", Market: "../x"}}); err == nil {
 		t.Error("accepted an unsafe market")
+	}
+}
+
+// TestWriteErrorRecovers: a failed write (a full disk) used to leave the
+// segment's buffered writer failed until the day changed. Now the file is
+// dropped and reopened by the next record: what was buffered when the
+// write failed is lost and counted, the partial line the failed write
+// left is cut, and recording carries on in the same file.
+func TestWriteErrorRecovers(t *testing.T) {
+	w, dir, logs := newTestWriter(t)
+	path := file(dir, "kalshi", "KX-TEST", "2026-10-21", kindTicks)
+	w.write(ok(100, 5000, 5100))
+	w.flush(at(150))
+
+	seg := &w.streams[streamKey{"kalshi", "KX-TEST"}].segs[kindTicks]
+	seg.f.Close() // every write through it now fails
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"t":1792`) // the part of a record the disk took
+	f.Close()
+
+	w.write(ok(200, 5000, 5200)) // buffered, then lost
+	w.flush(at(250))
+	if !strings.Contains(logs.joined(), "storage: writing "+path) {
+		t.Fatalf("write error not logged:\n%s", logs.joined())
+	}
+	w.write(ok(300, 5000, 5300)) // reopens the file
+	w.flush(at(350))
+	w.write(ok(400, 5000, 5400))
+	w.close(at(500))
+
+	ticks, err := ReadTicks(path)
+	var got []int64
+	for _, tk := range ticks {
+		got = append(got, tk.T-t0.UnixMilli())
+	}
+	if err != nil || !slices.Equal(got, []int64{100, 300, 400}) {
+		t.Fatalf("ticks after recovery = %v, %v; want 100, 300, 400", got, err)
+	}
+	for _, want := range []string{"partial line (9 bytes", "writable again; 1 record(s) lost"} {
+		if !strings.Contains(logs.joined(), want) {
+			t.Fatalf("log lacks %q:\n%s", want, logs.joined())
+		}
 	}
 }

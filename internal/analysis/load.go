@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,16 +31,13 @@ func Load(dataDir string, pair divergence.Pair, from, to time.Time) (k, p []stor
 
 func loadTicks(dataDir, venue, market string, from, to time.Time) ([]storage.TickRecord, error) {
 	dir := filepath.Join(dataDir, filepath.FromSlash(storage.MarketDir(venue, market)))
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return nil, nil // nothing recorded for this market (yet)
-	}
+	names, err := storage.ListSegments(dir, ".ticks.jsonl") // none if nothing recorded (yet)
 	if err != nil {
 		return nil, err
 	}
 	var days []string
-	for _, e := range entries {
-		day, ok := strings.CutSuffix(e.Name(), ".ticks.jsonl")
+	for _, name := range names {
+		day, ok := strings.CutSuffix(name, ".ticks.jsonl")
 		if !ok {
 			continue
 		}

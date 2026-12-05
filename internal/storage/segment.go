@@ -22,6 +22,24 @@ type segment struct {
 
 	dirty bool // written since the last flush
 	bad   bool // the last open/write/flush failed and was logged
+
+	// pending counts records buffered since the last good flush, and lost
+	// the records dropped since the file last worked: a failed write
+	// loses what was buffered (see drop).
+	pending, lost int
+}
+
+// drop closes a file whose write failed. A bufio.Writer keeps its first
+// error forever, so the file can't be written through it again: what it
+// buffered is lost, and the next record reopens the file, which cuts any
+// partial line the failed write left. Without this, a full disk stopped
+// a segment until the day changed, even after space was freed.
+func (s *segment) drop() {
+	if s.f != nil {
+		s.f.Close() // the write already failed; its error says nothing new
+	}
+	s.lost += s.pending
+	s.f, s.w, s.dirty, s.pending = nil, nil, false, 0
 }
 
 // openSegment opens path for appending, creating it if needed. If a crash
@@ -118,8 +136,10 @@ func ReadBars(path string) ([]BarRecord, error) {
 // skipped: it's a record a crash cut short (the writer trims these when it
 // reopens the file, but a reader may get there first). A bad line
 // anywhere else is corruption and an error.
+//
+// A segment compressed in place is read from path+".gz" (readData).
 func readLines[T any](path string) ([]T, error) {
-	data, err := os.ReadFile(path)
+	data, err := readData(path)
 	if err != nil {
 		return nil, err
 	}

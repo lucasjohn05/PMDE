@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -94,13 +93,11 @@ func (d *Discovery) Load() error {
 	d.known, d.newSeries, d.newInfo = map[string]bool{}, map[string]time.Time{}, map[string]NewSeriesRecord{}
 	d.watched, d.events = map[string]bool{}, map[string]bool{}
 
-	names, err := filepath.Glob(filepath.Join(d.Dir, seriesDir, "*.jsonl"))
+	latest, day, err := LatestSnapshot(d.Dir)
 	if err != nil {
-		return fmt.Errorf("opens: %w", err)
+		return err
 	}
-	if len(names) > 0 {
-		slices.Sort(names) // YYYY-MM-DD sorts by date
-		latest := names[len(names)-1]
+	if latest != "" {
 		snap, err := storage.ReadJSONL[kalshi.Series](latest)
 		if err != nil {
 			return fmt.Errorf("opens: %w", err)
@@ -109,7 +106,7 @@ func (d *Discovery) Load() error {
 			d.known[s.Ticker] = true
 		}
 		d.baseline = true
-		d.snapDay = strings.TrimSuffix(filepath.Base(latest), ".jsonl")
+		d.snapDay = day
 	}
 	recs, err := storage.ReadJSONL[NewSeriesRecord](filepath.Join(d.Dir, newSeriesFile))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
