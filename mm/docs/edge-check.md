@@ -48,6 +48,73 @@ quote on.
   open). Where both exist (39 rungs), their mids differ by 0.5c at the
   median and 48c at worst.
 
+## Old model against asymmetric pass-through (by hand, 2026-12-05)
+
+The gas model with RBOB futures split into rises and falls, at lags 1, 2,
+3-5 and 6-15 days (`asym`), against the paper trader's model (`old`:
+rbob_d1, rbob_d2, rbob_5, rbob_15). A third set, `lags`, has the same lag
+blocks with one coefficient each: it separates what the lags do from
+what the asymmetry does. Everything else is the same: retail lags, Brent,
+day of week, one logistic regression per threshold, Platt calibration.
+Data: Yahoo Finance's public chart endpoint (RB=F), no key, as before.
+Nothing is fitted on data from 2026-11-14 on: the walk-forward refits
+monthly up to 2026-11-13, then one fit on everything before 11-14 prices
+every later day, as model.json does. Full tables: gas reports/asym.md.
+
+**Answer: asymmetric pass-through does not improve the model.** It is
+slightly worse over five years of walk-forward and slightly better on the
+18 live days. Neither change is large, and on the live days it is not
+significant. It does not beat the market's opening mid either.
+
+Walk-forward Brier on the national change distribution (grid thresholds
+within +/-3c, every day, not only the days with a Kalshi ladder):
+
+| period | days | old | lags | asym | asym - old [95%] |
+|---|---|---|---|---|---|
+| 2021-08-01 to 2026-11-13 | 1639 | 0.0470 | 0.0470 | 0.0482 | +0.0012 [+0.0006, +0.0017] |
+| last 12 months of it | 321 | 0.0607 | 0.0607 | 0.0619 | +0.0012 [-0.0005, +0.0027] |
+| after the cut, 2026-11-14 to 12-05 | 22 | 0.0753 | 0.0752 | 0.0738 | -0.0015 [-0.0047, +0.0013] |
+
+The edge check (`python -m analysis.edge_check`, the rules above) on the
+same rungs, with each set's predictions:
+
+| rungs | old | lags | asym | market mid |
+|---|---|---|---|---|
+| live, all (151) | 0.0986 | 0.0983 | 0.0958 | 0.0809 |
+| live, fitted range (102) | 0.1116 | 0.1112 | 0.1093 | 0.1000 |
+| live, fitted and near the money (15) | 0.1736 | 0.1742 | 0.1572 | 0.1732 |
+| walk-forward history, all (2844) | 0.0675 | 0.0675 | 0.0676 | 0.0835 |
+| walk-forward history, fitted range (2219) | 0.0774 | 0.0774 | 0.0775 | 0.0988 |
+
+Live, model - market for `asym`: +0.0149 [-0.0163, +0.0446] on all rungs,
++0.0093 [-0.0304, +0.0472] on the fitted range: no difference shown, the
+same verdict as `old`. On every settled rung of the 18 days (306, quoted or
+not), asym - old is -0.0013 [-0.0042, +0.0010].
+
+- **The lag blocks change nothing.** `lags` and `old` agree to the fourth
+  decimal everywhere: both use the same 15 days of RBOB, and the split
+  into blocks adds nothing.
+- **No rockets and feathers in the fit.** At c = 0 the lag-1 rise
+  coefficient is larger than the fall (+0.167 vs +0.101 per cent of RBOB),
+  but at lag 2 it is the other way (+0.093 vs +0.179). Summed over lags 1-2
+  they are equal. The extra coefficients fit noise: that is why the
+  walk-forward is worse.
+- **The live improvement is one falling month.** All 18 live days are in a
+  steady decline, which is where a separate fall coefficient could help.
+  It is 0.0028 on 151 rungs, inside the interval, and the five-year
+  walk-forward says the other way.
+- **Recommendation: keep model.json as it is.** `gas.asym` stays in the
+  repo for when the live sample covers a wholesale rise.
+- **These are rebuilt predictions, not the logged ones.** `old` here
+  comes from today's rebuilt dataset. It matches gas.model's walk-forward
+  exactly, and the paper trader's logged probabilities exactly on 14 of
+  the 18 days. On 11-15, 11-16, 11-23 and 11-30 it is up to 6c away (the
+  whole ladder shifts, so one input differed). The paper trader does not
+  log its inputs, so which one cannot be told: a Yahoo bar revised after
+  the morning fetch, or a retail value. Hence the logged `old` scores
+  0.1005 above and the rebuilt one 0.0986. Both sets here are rebuilt the
+  same way, so the comparison between them is fair.
+
 ## Reproduce
 
 ```
@@ -58,7 +125,22 @@ python -m analysis.edge_check --days DAYS --opens OPENS --cache CACHE \
     --out docs/edge-check.md
 ```
 
-The script writes every section but this one and the one above it.
+The asymmetric pass-through comparison: refresh futures and settlements
+in gas, then price the same days with each feature set and rerun this check
+on each:
+
+```
+cd ../gas
+python -m gas.wholesale --fetch && python -m gas.markets && python -m gas.dataset
+python -m gas.asym --days DAYS        # writes reports/asym.md and data/asym/<set>/
+cd ../mm
+for k in old lags asym; do
+  python -m analysis.edge_check --days ../gas/data/asym/$k/days --opens OPENS --cache CACHE       --history ../gas/data/asym/$k/scored_rungs.csv --model ../gas/paper/model.json       --out edge-$k.md
+done
+```
+
+The script writes every section but this one and the two by-hand sections
+above.
 
 ## Live predictions (written before the open by the paper trader)
 
