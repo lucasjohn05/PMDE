@@ -7,8 +7,9 @@ Reads the JSONL event log that mm_replay and mm_live write
 --out. Every number is recomputed from the log's fills and books, not
 taken from mm_replay's printout, so the two check each other.
 
-Units: prices and markouts are bps (100 = 1c); money is integer 1e-4
-dollars until it is printed. Mids, averages and probabilities are floats:
+Units: prices and markouts are bps (100 = 1c); our fills and positions
+are hundredths of a contract (Kalshi fills fractions), orders whole
+contracts; money is integer 1e-4 dollars until it is printed. Mids, averages and probabilities are floats:
 this is reporting, not trading.
 
 Results (Yes/No per market) come from --markets if given, else from the
@@ -46,6 +47,18 @@ def read_results(path):
 
 def signed(side):
     return 1 if side == "buy" else -1
+
+
+def value_e4(price, centi):
+    """price (bps) x size (hundredths) in 1e-4 dollars; exact on the 1c tick."""
+    v = price * centi
+    if v % 100:
+        raise ValueError(f"{centi} hundredths at {price} bps is not a whole 1e-4 dollar")
+    return v // 100
+
+
+def contracts(centi):
+    return f"{centi / 100:g}"
 
 
 def dollars(e4):
@@ -115,15 +128,16 @@ def _last_at(series, t):
 
 
 def pnl(run):
-    """P&L after fees per market: [{market, bought, sold, position, cash,
-    fees, value, pnl, status}], status settled | marked | worst_case."""
+    """P&L after fees per market: [{market, bought, sold, position (all in
+    hundredths), cash, fees, value, pnl, status}], status settled | flat |
+    marked | worst_case."""
     acc = defaultdict(lambda: {"bought": 0, "sold": 0, "position": 0, "cash": 0, "fees": 0})
     for f in run.fills:
         a = acc[f["market"]]
         s = signed(f["side"])
-        a["bought" if s > 0 else "sold"] += f["size"]
-        a["position"] += s * f["size"]
-        a["cash"] -= s * f["price"] * f["size"]
+        a["bought" if s > 0 else "sold"] += f["size_centi"]
+        a["position"] += s * f["size_centi"]
+        a["cash"] -= s * value_e4(f["price"], f["size_centi"])
         a["fees"] += f["fee_e4"]
     rows = []
     for market in sorted(acc):
@@ -131,13 +145,13 @@ def pnl(run):
         result = run.results.get(market)
         pos = a["position"]
         if result in ("yes", "no"):
-            value, status = pos * (PAYOUT if result == "yes" else 0), "settled"
+            value, status = (pos * PAYOUT // 100 if result == "yes" else 0), "settled"
         elif pos == 0:
             value, status = 0, "flat"
         elif run.last_mid(market) is not None:
-            value, status = round(pos * run.last_mid(market)), "marked"
+            value, status = round(pos * run.last_mid(market) / 100), "marked"
         else:
-            value, status = (0 if pos > 0 else pos * PAYOUT), "worst_case"
+            value, status = (0 if pos > 0 else pos * PAYOUT // 100), "worst_case"
         rows.append(dict(a, market=market, value=value, status=status,
                          pnl=a["cash"] + value - a["fees"]))
     return rows
@@ -150,7 +164,7 @@ def markouts(run):
     rows = []
     for f in run.fills:
         s = signed(f["side"])
-        row = {k: f[k] for k in ("t", "market", "side", "price", "size", "fee_e4")}
+        row = {k: f[k] for k in ("t", "market", "side", "price", "size_centi", "fee_e4")}
         for name, h in MARKOUT_HORIZONS_MS:
             t = f["t"] + h
             mid = run.mid_at(f["market"], t) if t <= run.end_ms else None
@@ -163,12 +177,12 @@ def markouts(run):
 
 
 def markout_summary(rows):
-    """{horizon: (contract-weighted mean bps or None, fills, contracts)}."""
+    """{horizon: (size-weighted mean bps or None, fills, hundredths)}."""
     out = {}
     for name in [h for h, _ in MARKOUT_HORIZONS_MS] + ["settlement"]:
         known = [r for r in rows if r[name] is not None]
-        n = sum(r["size"] for r in known)
-        mean = sum(r[name] * r["size"] for r in known) / n if n else None
+        n = sum(r["size_centi"] for r in known)
+        mean = sum(r[name] * r["size_centi"] for r in known) / n if n else None
         out[name] = (mean, len(known), n)
     return out
 
@@ -189,8 +203,8 @@ def bucket_order():
 
 
 def orders(run):
-    """Every order we placed: {client_id, market, side, price, size, fair,
-    distance, filled}. distance = how far behind fair the price was when
+    """Every order we placed: {market, side, price, size (hundredths),
+    fair, distance, filled (hundredths)}. distance = how far behind fair the price was when
     placed (fair - bid, ask - fair), from the latest quote record."""
     fair = {}
     out = {}
@@ -202,14 +216,14 @@ def orders(run):
             f = fair.get(r["market"])
             d = None if f is None else signed(r["side"]) * (f - r["price"])
             out[r["client_id"]] = dict(market=r["market"], side=r["side"], price=r["price"],
-                                       size=r["size"], fair=f, distance=d, filled=0)
+                                       size=r["size"] * 100, fair=f, distance=d, filled=0)
         elif k == "fill" and r["client_id"] in out:
-            out[r["client_id"]]["filled"] += r["size"]
+            out[r["client_id"]]["filled"] += r["size_centi"]
     return out
 
 
 def fill_rates(order_map, key):
-    """{group: (orders, orders with any fill, contracts placed, contracts filled)}."""
+    """{group: (orders, orders with any fill, hundredths placed, hundredths filled)}."""
     out = defaultdict(lambda: [0, 0, 0, 0])
     for o in order_map.values():
         g = key(o)
@@ -259,11 +273,11 @@ def equity_curve(run):
         k, m = r["kind"], r.get("market")
         if k == "fill":
             s = signed(r["side"])
-            cash -= s * r["price"] * r["size"]
+            cash -= s * value_e4(r["price"], r["size_centi"])
             fees += r["fee_e4"]
             mark.setdefault(m, r["price"])
-            pos[m] += s * r["size"]
-            held += s * r["size"] * mark[m]
+            pos[m] += s * r["size_centi"]
+            held += s * r["size_centi"] * mark[m] / 100
         elif k in ("top", "settle"):
             if k == "top":
                 new = mid_of(r)
@@ -272,7 +286,7 @@ def equity_curve(run):
             else:
                 new = PAYOUT if r["result"] == "yes" else 0
                 settled.add(m)
-            held += pos[m] * (new - mark.get(m, new))
+            held += pos[m] * (new - mark.get(m, new)) / 100
             mark[m] = new
         else:
             continue
@@ -293,12 +307,12 @@ def max_drawdown(curve):
 
 
 def inventory(run):
-    """[(t, market, position, ladder net)] after every fill, and the
-    time-weighted mean |ladder net| over the log."""
+    """[(t, market, position, ladder net)] in hundredths after every fill,
+    and the time-weighted mean |ladder net| over the log, in contracts."""
     pos = defaultdict(int)
     rows = []
     for f in run.fills:
-        pos[f["market"]] += signed(f["side"]) * f["size"]
+        pos[f["market"]] += signed(f["side"]) * f["size_centi"]
         rows.append((f["t"], f["market"], pos[f["market"]], sum(pos.values())))
     span = run.end_ms - run.start_ms
     if not span:
@@ -309,7 +323,7 @@ def inventory(run):
         area += abs(prev_net) * (t - prev_t)
         prev_t, prev_net = t, net
     area += abs(prev_net) * (run.end_ms - prev_t)
-    return rows, area / span
+    return rows, area / span / 100
 
 
 def violations(run):
@@ -333,10 +347,12 @@ def report(run):
             "| market | bought | sold | position | cash | fees | value | P&L | |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for r in rows:
-        out.append(f"| {r['market']} | {r['bought']} | {r['sold']} | {r['position']} | "
+        out.append(f"| {r['market']} | {contracts(r['bought'])} | {contracts(r['sold'])} | "
+                   f"{contracts(r['position'])} | "
                    f"{dollars(r['cash'])} | {dollars(r['fees'])} | {dollars(r['value'])} | "
                    f"{dollars(r['pnl'])} | {r['status']} |")
-    out.append(f"| **total** | {sum(r['bought'] for r in rows)} | {sum(r['sold'] for r in rows)} "
+    out.append(f"| **total** | {contracts(sum(r['bought'] for r in rows))} | "
+               f"{contracts(sum(r['sold'] for r in rows))} "
                f"| | | {dollars(sum(r['fees'] for r in rows))} | | **{dollars(total)}** | |")
 
     mk = markouts(run)
@@ -345,7 +361,8 @@ def report(run):
             "contract-weighted, in cents.", "",
             "| horizon | mean | fills | contracts |", "|---|---:|---:|---:|"]
     for name, (mean, fills, n) in markout_summary(mk).items():
-        out.append(f"| {name} | {'n/a' if mean is None else f'{mean / 100:+.2f}c'} | {fills} | {n} |")
+        out.append(f"| {name} | {'n/a' if mean is None else f'{mean / 100:+.2f}c'} | {fills} "
+                   f"| {contracts(n)} |")
 
     om = orders(run)
     out += ["", "## Fill rate", "",
@@ -361,7 +378,7 @@ def report(run):
                 "|---|---:|---:|---:|---:|---:|"]
         for g in order(rates):
             o, hit, c, f = rates[g]
-            out.append(f"| {g} | {o} | {hit} | {c} | {f} | {f / c:.1%} |")
+            out.append(f"| {g} | {o} | {hit} | {contracts(c)} | {contracts(f)} | {f / c:.1%} |")
         out.append("")
 
     n, ours, market = brier(run)
@@ -380,9 +397,10 @@ def report(run):
     out += ["## Risk", "",
             f"- Max drawdown, marked to mid: {dollars(dd)}"
             + (f" (peak at {peak_t}, trough at {trough_t}, Unix ms)" if dd else ""),
-            f"- Ladder net YES: max |net| {max((abs(r[3]) for r in inv), default=0)}, "
+            f"- Ladder net YES: max |net| {contracts(max((abs(r[3]) for r in inv), default=0))}, "
             f"time-weighted mean |net| {mean_net:.1f} contracts",
-            f"- Max |position| on one strike: {max((abs(r[2]) for r in inv), default=0)}"]
+            f"- Max |position| on one strike: "
+            f"{contracts(max((abs(r[2]) for r in inv), default=0))} contracts"]
     kills = [r for r in run.records if r["kind"] == "kill"]
     rejects = defaultdict(int)
     for r in run.records:
@@ -418,11 +436,11 @@ def main(argv=None):
     text = report(run)
     with open(os.path.join(args.out, "report.md"), "w", newline="\n", encoding="utf-8") as f:
         f.write(text)
-    cols = ["t", "market", "side", "price", "size", "fee_e4"] + \
+    cols = ["t", "market", "side", "price", "size_centi", "fee_e4"] + \
         [h for h, _ in MARKOUT_HORIZONS_MS] + ["settlement"]
     write_csv(os.path.join(args.out, "fills.csv"), cols,
               [[r[c] for c in cols] for r in markouts(run)])
-    write_csv(os.path.join(args.out, "inventory.csv"), ["t", "market", "position", "ladder_net"],
+    write_csv(os.path.join(args.out, "inventory.csv"), ["t", "market", "position_centi", "ladder_net_centi"],
               inventory(run)[0])
     sys.stdout.write(text)
     return 0

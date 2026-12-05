@@ -20,7 +20,7 @@
 {"client_id":"replay-4","kind":"cancel_ack","market":"G-3.485","t":2250}
 {"client_id":"replay-5","kind":"place","market":"G-3.485","price":4400,"side":"sell","size":5,"t":2250}
 {"client_id":"replay-5","kind":"ack","market":"G-3.485","t":2500}
-{"client_id":"replay-1","fee_e4":300,"kind":"fill","maker":true,"market":"G-3.480","position_after":5,"price":3900,"side":"buy","size":5,"t":3000}
+{"client_id":"replay-1","fee_e4":300,"kind":"fill","maker":true,"market":"G-3.480","position_after_centi":500,"price":3900,"side":"buy","size_centi":500,"t":3000}
 {"ask":7400,"bid":3900,"fair":7299,"half_spread":200,"kind":"quote","market":"G-3.480","size":5,"skew":-125,"t":3000}
 {"client_id":"replay-6","kind":"place","market":"G-3.480","price":3900,"side":"buy","size":5,"t":3000}
 {"client_id":"replay-2","kind":"cancel","market":"G-3.480","t":3000}
@@ -45,4 +45,4 @@
 {"client_id":"replay-6","kind":"cancel_ack","market":"G-3.480","t":5250}
 {"client_id":"replay-7","kind":"cancel_ack","market":"G-3.480","t":5250}
 {"client_id":"replay-8","kind":"cancel_ack","market":"G-3.485","t":5250}
-{"kind":"settle","market":"G-3.480","position":5,"result":"yes","t":5000}
+{"kind":"settle","market":"G-3.480","position_centi":500,"result":"yes","t":5000}

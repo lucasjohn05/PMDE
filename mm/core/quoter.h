@@ -48,10 +48,12 @@ struct TargetQuote {
 std::vector<Price> fair_sensitivity(const ModelParams& p, std::span<const StrikeE4> strikes);
 
 // Quotes for every rung of `ladder`. `fairs` and `sensitivity` are aligned
-// with ladder.rungs(); `positions` too (our YES contracts per rung).
+// with ladder.rungs(); `positions_centi` too (our YES per rung, in hundredths
+// of a contract).
 //
 // Per rung: reservation = fair - skew_per_contract x position -
-// ladder_skew_per_contract x ladder_net; bid = reservation - half rounded
+// ladder_skew_per_contract x ladder_net (positions per contract, the skew
+// rounded toward zero to a whole bps); bid = reservation - half rounded
 // down to the tick, ask = reservation + half rounded up. Then, across the
 // ladder, every adjustment moves a quote away from the market, never
 // toward it:
@@ -63,7 +65,7 @@ std::vector<Price> fair_sensitivity(const ModelParams& p, std::span<const Strike
 // other (core/consistency.h).
 std::vector<TargetQuote> make_quotes(const Ladder& ladder, std::span<const StrikeFair> fairs,
                                      std::span<const Price> sensitivity,
-                                     std::span<const Contracts> positions, Contracts ladder_net,
-                                     const QuoterConfig& cfg);
+                                     std::span<const SizeCenti> positions_centi,
+                                     SizeCenti ladder_net_centi, const QuoterConfig& cfg);
 
 }  // namespace mm

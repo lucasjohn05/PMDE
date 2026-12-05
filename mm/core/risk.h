@@ -26,11 +26,12 @@ struct RiskLimits {
 struct RiskView {
     bool killed = false;
     bool book_trusted = false;
-    Contracts position = 0;         // ours, this market
-    Contracts open_same_side = 0;   // our open orders, this market, this side
-    Contracts ladder_net = 0;       // ours, whole ladder
-    Contracts open_side_total = 0;  // our open orders, whole ladder, this side
-    Money pnl = 0;                  // after fees, marked to liquidation
+    // Hundredths of a contract (fills can be fractional).
+    SizeCenti position_centi = 0;         // ours, this market
+    SizeCenti open_same_side_centi = 0;   // our open orders, this market, this side
+    SizeCenti ladder_net_centi = 0;       // ours, whole ladder
+    SizeCenti open_side_total_centi = 0;  // our open orders, whole ladder, this side
+    Money pnl = 0;                        // after fees, marked to liquidation
 };
 
 enum class RiskReject {

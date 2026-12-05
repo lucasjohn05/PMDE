@@ -37,7 +37,7 @@ TEST(Quoter, SymmetricAroundFairOnTheTick) {
     Ladder l = empty_ladder(2);
     const auto f = fairs({5050, 5000});
     const std::vector<Price> sens{0, 0};
-    const std::vector<Contracts> pos{0, 0};
+    const std::vector<SizeCenti> pos{0, 0};
     auto q = make_quotes(l, f, sens, pos, 0, QuoterConfig{});
     // 5050 +/- 200 is 4850 / 5250: rounded away from fair, to 4800 / 5300.
     EXPECT_EQ(q[0].bid, 4800);
@@ -51,7 +51,7 @@ TEST(Quoter, WidthGrowsWithUncertaintyUpToTheCap) {
     QuoterConfig cfg;
     cfg.max_half_spread = 1000;
     const auto f = fairs({5000});
-    const std::vector<Contracts> pos{0};
+    const std::vector<SizeCenti> pos{0};
     Ladder l = empty_ladder(1);
     const std::vector<Price> some{300};
     auto q = make_quotes(l, f, some, pos, 0, cfg);
@@ -70,8 +70,8 @@ TEST(Quoter, InventorySkewsTheReservation) {
     const std::vector<Price> sens{0, 0};
     // Long 5 on rung 0, ladder net +5: rung 0 moves down 5*20 + 5*5 = 125,
     // rung 1 by the ladder term only, 25.
-    const std::vector<Contracts> pos{5, 0};
-    auto q = make_quotes(l, f, sens, pos, 5, QuoterConfig{});
+    const std::vector<SizeCenti> pos{500, 0};
+    auto q = make_quotes(l, f, sens, pos, 500, QuoterConfig{});
     EXPECT_EQ(q[0].skew, -125);
     EXPECT_EQ(q[0].bid, 5600);  // floor(5875 - 200 = 5675)
     EXPECT_EQ(q[0].ask, 6100);  // ceil(5875 + 200 = 6075)
@@ -85,7 +85,7 @@ TEST(Quoter, NoQuotesOffAStaleBookAndNoneOutsideTheRange) {
     l.apply(BookStale{"R1", 0, "dropped"});
     const auto f = fairs({9900, 5000, 50});
     const std::vector<Price> sens{0, 0, 0};
-    const std::vector<Contracts> pos{0, 0, 0};
+    const std::vector<SizeCenti> pos{0, 0, 0};
     auto q = make_quotes(l, f, sens, pos, 0, QuoterConfig{});
     EXPECT_EQ(q[0].bid, 9700);
     EXPECT_FALSE(q[0].ask) << "an ask above 99c is not quoted";
@@ -101,7 +101,7 @@ TEST(Quoter, NeverCrossesTheBook) {
     l.apply(snapshot("R0", {{5300, 10}}, {{4700, 10}}));  // the market is far off our fair
     const auto f = fairs({5000});
     const std::vector<Price> sens{0};
-    const std::vector<Contracts> pos{0};
+    const std::vector<SizeCenti> pos{0};
     auto q = make_quotes(l, f, sens, pos, 0, QuoterConfig{});
     EXPECT_EQ(q[0].bid, 4600);  // under the 47c ask, not at our 48c
     EXPECT_EQ(q[0].ask, 5400);  // over the 53c bid, not at our 52c
@@ -113,7 +113,7 @@ TEST(Quoter, MonotoneAcrossTheLadder) {
     // rung 1 lifts it by 400.
     const auto f = fairs({5000, 4900, 4000});
     const std::vector<Price> sens{0, 0, 0};
-    const std::vector<Contracts> pos{0, -20, 0};
+    const std::vector<SizeCenti> pos{0, -2000, 0};
     auto q = make_quotes(l, f, sens, pos, 0, QuoterConfig{});
     // Rung 1 alone: 5300 +/- 200 -> 5100 / 5500. Its bid is lowered to
     // rung 0's (4800); rung 0's ask is raised to rung 1's (5500).
@@ -128,7 +128,7 @@ TEST(Quoter, MonotoneAcrossTheLadder) {
 // violation, checked with the same function that checks the market's.
 TEST(Quoter, OurQuotesNeverContradictEachOther) {
     std::mt19937 rng(11);
-    std::uniform_int_distribution<int> fair(0, 10000), sens(0, 800), pos(-30, 30), coin(0, 3);
+    std::uniform_int_distribution<int> fair(0, 10000), sens(0, 800), pos(-3000, 3000), coin(0, 3);
     for (int trial = 0; trial < 2000; ++trial) {
         const int n = 2 + trial % 15;
         Ladder market;
@@ -139,8 +139,8 @@ TEST(Quoter, OurQuotesNeverContradictEachOther) {
         std::sort(raw.rbegin(), raw.rend());  // a model's fairs fall with the strike
         std::vector<StrikeFair> f;
         std::vector<Price> s;
-        std::vector<Contracts> p;
-        Contracts net = 0;
+        std::vector<SizeCenti> p;  // hundredths: fractional positions too
+        SizeCenti net = 0;
         for (int i = 0; i < n; ++i) {
             const std::string m = "R" + std::to_string(i);
             market.add_rung(m, 30000 + 50 * i);

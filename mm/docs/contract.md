@@ -79,7 +79,7 @@ above was re-read live today) add the following:
 | `price_level_structure` | `linear_cent` |
 | `price_ranges` | one range, $0.00-$1.00, `step` $0.01 |
 | Tick | **1 cent = 100 bps**. Orders are quoted at 100 bps multiples, 1c to 99c |
-| Sizes | fractional: `count_fp` has 2 decimals (`"1013.00"`, `"104.17"`). Book sizes are kept in hundredths of a contract; our own orders are whole contracts |
+| Sizes | fractional: `count_fp` has 2 decimals (`"1013.00"`, `"104.17"`). 1,382 of the 3,514 trades on `KXAAAGASD-26DEC04` (39%) were for a fractional count, so a whole-contract order can fill in fractions. Book sizes, our fills and our positions are kept in hundredths of a contract; our orders are whole contracts |
 | Book | Kalshi publishes YES bids and NO bids. A NO bid at p is a YES ask at 10000 - p |
 
 ## Hours

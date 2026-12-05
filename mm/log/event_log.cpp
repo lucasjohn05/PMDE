@@ -71,10 +71,10 @@ json to_json(const LogRecord& rec) {
                 if (e.kind == ExecKind::kFill) {
                     j["side"] = to_string(e.side);
                     j["price"] = e.price;
-                    j["size"] = e.size;
+                    j["size_centi"] = e.size_centi;
                     j["maker"] = e.maker;
                     j["fee_e4"] = e.fee;
-                    j["position_after"] = r.position_after;
+                    j["position_after_centi"] = r.position_after_centi;
                 }
                 if (!e.reason.empty()) {
                     j["reason"] = e.reason;
@@ -94,7 +94,7 @@ json to_json(const LogRecord& rec) {
                         {"kind", "settle"},
                         {"market", r.market},
                         {"result", r.yes ? "yes" : "no"},
-                        {"position", r.position}};
+                        {"position_centi", r.position_centi}};
             } else {
                 static_assert(std::is_same_v<T, ViolationLog>);
                 const ViolationEpisode& e = r.episode;

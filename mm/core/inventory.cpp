@@ -1,19 +1,34 @@
 #include "core/inventory.h"
 
-namespace mm {
+#include <stdexcept>
 
-void Inventory::apply_fill(const std::string& market, Side side, Price price, Contracts size,
+namespace mm {
+namespace {
+
+// price x size / 100, rounded down (toward the worse value for us).
+Money floor_value(Price price, SizeCenti size) {
+    const Money v = static_cast<Money>(price) * size;
+    return v / 100 - (v % 100 < 0 ? 1 : 0);
+}
+
+}  // namespace
+
+void Inventory::apply_fill(const std::string& market, Side side, Price price, SizeCenti size,
                            Money fee) {
+    const Money v = static_cast<Money>(price) * size;
+    if (v % 100 != 0) {
+        throw std::invalid_argument("fill: price x size is not a whole number of 1e-4 dollars");
+    }
     Position& p = positions_[market];
-    const Money notional = static_cast<Money>(price) * size;
+    const Money notional = v / 100;
     if (side == Side::kBuy) {
-        p.yes += size;
+        p.yes_centi += size;
         p.cash -= notional;
-        p.bought += size;
+        p.bought_centi += size;
     } else {
-        p.yes -= size;
+        p.yes_centi -= size;
         p.cash += notional;
-        p.sold += size;
+        p.sold_centi += size;
     }
     p.fees += fee;
 }
@@ -25,9 +40,9 @@ void Inventory::settle(const std::string& market, bool yes) {
     }
     Position& p = it->second;
     if (yes) {
-        p.cash += static_cast<Money>(p.yes) * kMaxPrice;
+        p.cash += p.yes_centi * (kMaxPrice / 100);
     }
-    p.yes = 0;
+    p.yes_centi = 0;
 }
 
 const Position& Inventory::position(const std::string& market) const {
@@ -36,10 +51,10 @@ const Position& Inventory::position(const std::string& market) const {
     return it == positions_.end() ? kFlat : it->second;
 }
 
-Contracts Inventory::ladder_net() const {
-    Contracts n = 0;
+SizeCenti Inventory::ladder_net_centi() const {
+    SizeCenti n = 0;
     for (const auto& [market, p] : positions_) {
-        n += p.yes;
+        n += p.yes_centi;
     }
     return n;
 }
@@ -53,13 +68,14 @@ Money Inventory::fees() const {
 }
 
 Money Inventory::pnl(
-    const std::function<std::optional<Price>(const std::string&, Contracts)>& mark) const {
+    const std::function<std::optional<Price>(const std::string&, SizeCenti)>& mark) const {
     Money total = 0;
     for (const auto& [market, p] : positions_) {
         total += p.cash - p.fees;
-        if (p.yes != 0) {
-            const Price m = mark(market, p.yes).value_or(p.yes > 0 ? kMinPrice : kMaxPrice);
-            total += static_cast<Money>(m) * p.yes;
+        if (p.yes_centi != 0) {
+            const Price m =
+                mark(market, p.yes_centi).value_or(p.yes_centi > 0 ? kMinPrice : kMaxPrice);
+            total += floor_value(m, p.yes_centi);
         }
     }
     return total;

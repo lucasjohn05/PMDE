@@ -16,16 +16,12 @@ struct FeeSchedule {
     std::int64_t multiplier_ppm = 1000000;  // at most 1x
 };
 
-// Fees are computed for at most this many contracts in one fill, which
-// keeps the integer arithmetic inside int64 (and is far past any order
-// ladder-mm sends).
-inline constexpr Contracts kMaxFeeContracts = 100000;
-
-// The fee on one fill of `contracts` (1 to kMaxFeeContracts) at `price`,
-// as Money, a whole number of cents. Throws std::invalid_argument on
-// arguments out of range, or a rate times multiplier that is not a whole
-// number of ppm.
-Money taker_fee(const FeeSchedule& f, Contracts contracts, Price price);
-Money maker_fee(const FeeSchedule& f, Contracts contracts, Price price);
+// The fee on one fill of `size` hundredths of a contract (Kalshi fills
+// fractions; 1 to kMaxFeeSize) at `price`, as Money, a whole number of
+// cents. Throws std::invalid_argument on arguments out of range, or a rate
+// times multiplier that is not a whole number of ppm.
+inline constexpr SizeCenti kMaxFeeSize = 1'000'000'000'000;  // 10^10 contracts
+Money taker_fee(const FeeSchedule& f, SizeCenti size, Price price);
+Money maker_fee(const FeeSchedule& f, SizeCenti size, Price price);
 
 }  // namespace mm

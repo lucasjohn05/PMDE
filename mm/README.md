@@ -45,11 +45,12 @@ bound, where only prints strictly *through* our price fill us. Report both.
 The truth is in between, and the gap between them is the honest error bar
 on any paper P&L.
 
-Two other simplifications are also optimistic:
+One other simplification is also optimistic: our orders are not in the
+recorded book, so they change nobody's behaviour, and a print that filled
+us also filled whoever really traded.
 
-- Our orders are not in the recorded book, so they change nobody's
-  behaviour, and a print that filled us also filled whoever really traded.
-- A fractional print fills its whole-contract part.
+Fills are in hundredths of a contract, as Kalshi's are, so a fractional
+print fills us fractionally.
 
 ## Running a backtest
 

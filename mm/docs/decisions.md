@@ -79,6 +79,9 @@ our quantities are whole contracts. Two types keep "theirs" and "ours"
 apart. A strike as a float would make `3.485` a value that never compares
 equal to itself after arithmetic.
 **Rejected.** `double` anywhere outside the model. One `Size` type for both.
+**Since revised.** Kalshi fills our orders fractionally too, so our fills
+and positions are now `SizeCenti` as well, and `Contracts` is for order
+sizes and limits only (D30).
 
 ## D9. The book keeps Kalshi's two bid books as published
 
@@ -324,3 +327,25 @@ shortest round-trip text for it ("3.455") and parses that exactly into
 `StrikeE4`.
 **Why.** It is the same exact decimal path the recordings use, so a
 strike can never be off by one in the last place.
+
+## D30. Fills and positions are hundredths of a contract (departs from "integer contracts")
+
+**What.** Orders are whole contracts, as CLAUDE.md says. Fills, positions,
+open order sizes, the risk view and the fee function work in
+`SizeCenti`, integer hundredths of a contract. Risk limits are still set
+in contracts and compared ×100.
+**Why.** Kalshi fills fractions: 39% of the trades on 2026-12-04's ladder
+were for a fractional count (`count_fp` "104.17"), so a whole-contract
+order resting at the touch will be filled in pieces like 0.37. With
+positions in whole contracts, ladder-mm and the exchange would disagree
+about what we hold, and the risk limits and P&L would be wrong. Hundredths
+are still integers. On the 1c tick, price × hundredths is always a whole
+number of `Money` units (1e-4 dollars), so accounting stays exact. A fill
+off the tick throws instead of rounding. Fees take hundredths and use a
+128-bit intermediate.
+**Rejected.** Rounding fills to whole contracts: the error accumulates
+across orders and is unaccounted. Halting on a fractional fill: it would
+halt on four fills in ten.
+**Your call.** This bends the letter of the "integer contracts" rule to
+keep its point (exact integer accounting). Reverting it means refusing
+fractional fills, which Kalshi offers no way to do.

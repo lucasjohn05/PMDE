@@ -64,7 +64,7 @@ struct CancelLog {
 };
 struct ExecLog {  // acks, cancel acks, rejects and fills
     ExecReport report;
-    Contracts position_after;  // fills: our position in that market after
+    SizeCenti position_after_centi;  // our position in that market after, in hundredths
 };
 struct RiskRejectLog {
     TimeMs ts;
@@ -79,7 +79,7 @@ struct SettleLog {
     TimeMs ts;
     std::string market;
     bool yes;
-    Contracts position;  // settled
+    SizeCenti position_centi;  // settled, in hundredths
 };
 struct ViolationLog {
     ViolationEpisode episode;

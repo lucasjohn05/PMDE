@@ -36,7 +36,7 @@ struct Violation {
 
     // Walking both books past the best prices while the bid still exceeds
     // the ask: the total size that could be crossed and its gross profit
-    // (sum of size x edge, Money, computed on whole contracts).
+    // (sum of size x edge, Money).
     SizeCenti crossable_size = 0;
     Money crossable_gross = 0;
 

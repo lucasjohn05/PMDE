@@ -97,11 +97,11 @@ TEST(Strategy, FillMovesInventoryAndSkewsQuotes) {
     ExecReport f = exec_report(ExecKind::kFill, buy->client_id, buy->market, 20);
     f.side = Side::kBuy;
     f.price = buy->price;
-    f.size = 5;
+    f.size_centi = 500;
     f.fee = 100;
     o = r.s.on_exec(f);
-    EXPECT_EQ(r.s.inventory().position("G-3.480").yes, 5);
-    EXPECT_EQ(logs_of<ExecLog>(o).at(0).position_after, 5);
+    EXPECT_EQ(r.s.inventory().position("G-3.480").yes_centi, 500);
+    EXPECT_EQ(logs_of<ExecLog>(o).at(0).position_after_centi, 500);
     // Long 5: reservation falls by 5 x 20 + 5 x 5 = 125 bps, so the ask on
     // that rung moves down and the old one is cancelled.
     EXPECT_FALSE(actions_of<CancelOrder>(o).empty());
@@ -166,7 +166,7 @@ TEST(Strategy, DailyLossCapKills) {
     ExecReport f = exec_report(ExecKind::kFill, buy.client_id, buy.market, 20);
     f.side = buy.side;
     f.price = buy.price;
-    f.size = 5;
+    f.size_centi = 500;
     ASSERT_EQ(f.price, 7000);
     s.on_exec(f);
     EXPECT_FALSE(s.killed());

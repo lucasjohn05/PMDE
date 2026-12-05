@@ -2,9 +2,11 @@
 
 `mm_replay --log` and `mm_live` write one JSON object per line. Every
 object has `t` (Unix ms on Kalshi's clock) and `kind`. Prices are bps
-(100 = 1c). Our sizes are whole contracts; the market's sizes end in
-`_centi` (hundredths of a contract); money ends in `_e4` (ten-thousandths
-of a dollar).
+(100 = 1c). Order sizes (`place`, `quote`, `risk_reject`) are whole
+contracts. Fields ending in `_centi` are hundredths of a contract: the
+market's sizes, and our fills and positions, because Kalshi fills
+fractions even of whole-contract orders. Money ends in `_e4`
+(ten-thousandths of a dollar).
 
 | kind | when | fields |
 |---|---|---|
@@ -16,10 +18,10 @@ of a dollar).
 | `cancel` | a cancel sent | `client_id`, `market` |
 | `ack` / `cancel_ack` | the exchange (or fill_sim) confirmed | `client_id`, `market` |
 | `reject` / `cancel_reject` | the exchange refused | `client_id`, `market`, `reason` |
-| `fill` | some of our order traded | `client_id`, `market`, `side`, `price`, `size`, `maker`, `fee_e4`, `position_after` |
+| `fill` | some of our order traded | `client_id`, `market`, `side`, `price`, `size_centi`, `maker`, `fee_e4`, `position_after_centi` |
 | `risk_reject` | an order failed the pre-send check and was not sent | `market`, `side`, `price`, `size`, `reason` (killed, stale_book, price, size, strike_position, net_exposure, daily_loss) |
 | `kill` | stopped quoting for good | `reason` |
-| `settle` | a market settled | `market`, `result`, `position` |
+| `settle` | a market settled | `market`, `result`, `position_centi` |
 | `violation` | a ladder inconsistency ended | as in `core/consistency.h`: `easy_market`, `hard_market`, `start_ms`, `end_ms`, `duration_ms`, `max_edge_bps`, `max_top_size_centi`, `max_crossable_size_centi`, `max_crossable_gross_e4`, `max_crossable_net_e4`, ... |
 
 A `risk_reject` is logged when an order is first refused for a reason, not

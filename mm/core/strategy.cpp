@@ -76,9 +76,9 @@ Output Strategy::on_exec(const ExecReport& r) {
     if (r.kind == ExecKind::kFill) {
         // Applied whether or not the order is still known: a fill can
         // arrive after we asked to cancel, and it is ours either way.
-        inventory_.apply_fill(r.market, r.side, r.price, r.size, r.fee);
+        inventory_.apply_fill(r.market, r.side, r.price, r.size_centi, r.fee);
     }
-    out.logs.push_back(ExecLog{r, inventory_.position(r.market).yes});
+    out.logs.push_back(ExecLog{r, inventory_.position(r.market).yes_centi});
     out.append(requote(r.ts));
     return out;
 }
@@ -108,14 +108,14 @@ Output Strategy::kill(TimeMs ts, const std::string& reason) {
 
 Output Strategy::settle(TimeMs ts, const std::string& market, bool yes) {
     Output out;
-    const Contracts pos = inventory_.position(market).yes;
+    const SizeCenti pos = inventory_.position(market).yes_centi;
     inventory_.settle(market, yes);
     out.logs.push_back(SettleLog{ts, market, yes, pos});
     return out;
 }
 
 Money Strategy::pnl() const {
-    return inventory_.pnl([this](const std::string& market, Contracts yes) -> std::optional<Price> {
+    return inventory_.pnl([this](const std::string& market, SizeCenti yes) -> std::optional<Price> {
         const auto i = ladder_.index_of(market);
         if (!i || !ladder_.rungs()[*i].book.trusted()) {
             return std::nullopt;
@@ -131,10 +131,10 @@ RiskView Strategy::risk_view(const std::string& market, Side side) const {
     v.killed = killed_;
     const auto i = ladder_.index_of(market);
     v.book_trusted = i && ladder_.rungs()[*i].book.trusted();
-    v.position = inventory_.position(market).yes;
-    v.open_same_side = orders_.open_size(market, side);
-    v.ladder_net = inventory_.ladder_net();
-    v.open_side_total = orders_.open_size(side);
+    v.position_centi = inventory_.position(market).yes_centi;
+    v.open_same_side_centi = orders_.open_centi(market, side);
+    v.ladder_net_centi = inventory_.ladder_net_centi();
+    v.open_side_total_centi = orders_.open_centi(side);
     v.pnl = pnl();
     return v;
 }
@@ -190,13 +190,13 @@ Output Strategy::requote(TimeMs ts) {
     const bool quoting = params_ && !killed_ && !stopped_ && fairs_.size() == rungs.size();
     std::vector<TargetQuote> targets(rungs.size());
     if (quoting) {
-        std::vector<Contracts> positions;
+        std::vector<SizeCenti> positions;
         positions.reserve(rungs.size());
         for (const Rung& r : rungs) {
-            positions.push_back(inventory_.position(r.market).yes);
+            positions.push_back(inventory_.position(r.market).yes_centi);
         }
-        targets = make_quotes(ladder_, fairs_, sensitivity_, positions, inventory_.ladder_net(),
-                              cfg_.quoter);
+        targets = make_quotes(ladder_, fairs_, sensitivity_, positions,
+                              inventory_.ladder_net_centi(), cfg_.quoter);
     }
     for (std::size_t i = 0; i < rungs.size(); ++i) {
         const std::string& market = rungs[i].market;

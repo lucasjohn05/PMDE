@@ -20,9 +20,9 @@ def place(t, cid, m, side, price, size=5):
             "price": price, "size": size}
 
 
-def fill(t, cid, m, side, price, size, fee):
+def fill(t, cid, m, side, price, contracts, fee):
     return {"t": t, "kind": "fill", "client_id": cid, "market": m, "side": side,
-            "price": price, "size": size, "fee_e4": fee, "maker": True}
+            "price": price, "size_centi": contracts * 100, "fee_e4": fee, "maker": True}
 
 
 # Two rungs. We buy 5 A at 58c (fair 60c) at 2s and sell 2 B at 33c (fair
@@ -46,8 +46,8 @@ LOG = [
     top(62000, "A", 6000, 6400),                   # mid 62c
     top(100000, "B", 3000, 3400, trusted=False),   # no mid
     {"t": 150000, "kind": "violation", "max_top_size_centi": 500, "max_crossable_net_e4": -10},
-    {"t": 200000, "kind": "settle", "market": "A", "result": "yes", "position": 5},
-    {"t": 200000, "kind": "settle", "market": "B", "result": "no", "position": -2},
+    {"t": 200000, "kind": "settle", "market": "A", "result": "yes", "position_centi": 500},
+    {"t": 200000, "kind": "settle", "market": "B", "result": "no", "position_centi": -200},
 ]
 
 
@@ -67,7 +67,7 @@ class ReportTest(unittest.TestCase):
         log = [x for x in LOG if x["kind"] != "settle"]
         rows = {x["market"]: x for x in r.pnl(r.Run(log))}
         self.assertEqual(rows["A"]["status"], "marked")
-        self.assertEqual(rows["A"]["value"], 5 * 6200)
+        self.assertEqual(rows["A"]["value"], 5 * 6200)  # hundredths x bps / 100
         # B's last book is untrusted; its last trusted mid was 30c.
         self.assertEqual(rows["B"]["value"], -2 * 3000)
         no_books = [x for x in log if x["kind"] != "top"]
@@ -84,17 +84,17 @@ class ReportTest(unittest.TestCase):
         self.assertIsNone(b["1m"])                   # B untrusted at 100s
         self.assertEqual(b["settlement"], 3300 - 0)
         s = r.markout_summary([a, b])
-        self.assertEqual(s["1m"], (400, 1, 5))
-        self.assertEqual(s["settlement"], ((4200 * 5 + 3300 * 2) / 7, 2, 7))
+        self.assertEqual(s["1m"], (400, 1, 500))
+        self.assertEqual(s["settlement"], ((4200 * 5 + 3300 * 2) / 7, 2, 700))
 
     def test_fill_rates(self):
         om = r.orders(self.run)
         self.assertEqual(om["a1"]["distance"], 200)
         self.assertEqual(om["b2"]["distance"], 300)
         by_strike = r.fill_rates(om, lambda o: o["market"])
-        self.assertEqual(by_strike, {"A": (2, 1, 10, 5), "B": (2, 1, 10, 2)})
+        self.assertEqual(by_strike, {"A": (2, 1, 1000, 500), "B": (2, 1, 1000, 200)})
         by_dist = r.fill_rates(om, lambda o: r.distance_bucket(o["distance"]))
-        self.assertEqual(by_dist, {"2-3c": (2, 1, 10, 5), "3-5c": (2, 1, 10, 2)})
+        self.assertEqual(by_dist, {"2-3c": (2, 1, 1000, 500), "3-5c": (2, 1, 1000, 200)})
         self.assertEqual([r.distance_bucket(d) for d in (-1, 0, 99, 1000)],
                          ["<0c", "0-1c", "0-1c", "10c+"])
 
@@ -119,9 +119,20 @@ class ReportTest(unittest.TestCase):
         ])
         self.assertEqual(r.max_drawdown(curve), (2500, 2000, 30000))
 
+    def test_fractional_fills(self):
+        log = [fill(1000, "x", "A", "buy", 4100, 0, 100), top(2000, "A", 4000, 4200)]
+        log[0]["size_centi"] = 37
+        run = r.Run(log)
+        (row,) = r.pnl(run)
+        self.assertEqual(row["cash"], -1517)  # 0.37 x 41c
+        self.assertEqual(row["value"], round(37 * 4100 / 100))  # marked at the 41c mid
+        log[0]["price"] = 4150
+        with self.assertRaises(ValueError):
+            r.pnl(r.Run(log))
+
     def test_inventory(self):
         rows, mean_net = r.inventory(self.run)
-        self.assertEqual(rows, [(2000, "A", 5, 5), (40000, "B", -2, 3)])
+        self.assertEqual(rows, [(2000, "A", 500, 500), (40000, "B", -200, 300)])
         self.assertAlmostEqual(mean_net, (5 * 38000 + 3 * 160000) / 199000)
 
     def test_report_and_files(self):
@@ -139,7 +150,7 @@ class ReportTest(unittest.TestCase):
             self.assertIn("1 episodes; 1 with at least a contract", text)
             with open(os.path.join(d, "fills.csv"), encoding="utf-8") as f:
                 self.assertEqual(f.readline().strip(),
-                                 "t,market,side,price,size,fee_e4,1m,15m,settlement")
+                                 "t,market,side,price,size_centi,fee_e4,1m,15m,settlement")
 
 
 class BacktestFixtureTest(unittest.TestCase):
@@ -151,7 +162,7 @@ class BacktestFixtureTest(unittest.TestCase):
                     r.read_results(os.path.join(FIXTURES, "backtest_markets.json")))
         self.assertEqual(sum(x["pnl"] for x in r.pnl(run)), 30200)
         (f,) = r.markouts(run)
-        self.assertEqual((f["price"], f["size"], f["settlement"]), (3900, 5, 6100))
+        self.assertEqual((f["price"], f["size_centi"], f["settlement"]), (3900, 500, 6100))
         self.assertEqual(r.equity_curve(run)[-1][1], 30200)
         self.assertEqual(len(r.violations(run)), 1)
 

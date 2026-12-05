@@ -42,14 +42,17 @@ std::optional<RiskReject> check_order(const PlaceOrder& o, const RiskView& v,
         return RiskReject::kSize;
     }
     // Worst case: every open order on this side fills, and so does this one.
-    const Contracts sign = o.side == Side::kBuy ? 1 : -1;
-    const Contracts strike_worst = v.position + sign * (v.open_same_side + o.size);
-    if (strike_worst > limits.max_position_per_strike ||
-        strike_worst < -limits.max_position_per_strike) {
+    // All in hundredths of a contract.
+    const SizeCenti sign = o.side == Side::kBuy ? 1 : -1;
+    const SizeCenti order = SizeCenti{o.size} * 100;
+    const SizeCenti strike_max = SizeCenti{limits.max_position_per_strike} * 100;
+    const SizeCenti strike_worst = v.position_centi + sign * (v.open_same_side_centi + order);
+    if (strike_worst > strike_max || strike_worst < -strike_max) {
         return RiskReject::kStrikePosition;
     }
-    const Contracts net_worst = v.ladder_net + sign * (v.open_side_total + o.size);
-    if (net_worst > limits.max_net_exposure || net_worst < -limits.max_net_exposure) {
+    const SizeCenti net_max = SizeCenti{limits.max_net_exposure} * 100;
+    const SizeCenti net_worst = v.ladder_net_centi + sign * (v.open_side_total_centi + order);
+    if (net_worst > net_max || net_worst < -net_max) {
         return RiskReject::kNetExposure;
     }
     return std::nullopt;

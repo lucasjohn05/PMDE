@@ -44,7 +44,8 @@ bool OrderManager::cancelling(const std::string& market, Side side) const {
 
 PlaceOrder OrderManager::place(const std::string& market, Side side, Price price, Contracts size) {
     PlaceOrder p{prefix_ + "-" + std::to_string(next_id_++), market, side, price, size};
-    orders_.push_back({p.client_id, market, side, price, size, WorkingOrder::State::kPendingNew});
+    orders_.push_back({p.client_id, market, side, price, SizeCenti{size} * 100,
+                       WorkingOrder::State::kPendingNew});
     return p;
 }
 
@@ -85,8 +86,8 @@ bool OrderManager::on_exec(const ExecReport& r) {
             }
             break;
         case ExecKind::kFill:
-            it->remaining -= std::min(it->remaining, r.size);
-            if (it->remaining == 0) {
+            it->remaining_centi -= std::min(it->remaining_centi, r.size_centi);
+            if (it->remaining_centi == 0) {
                 orders_.erase(it);
             }
             break;
@@ -105,21 +106,21 @@ bool OrderManager::on_exec(const ExecReport& r) {
     return true;
 }
 
-Contracts OrderManager::open_size(const std::string& market, Side side) const {
-    Contracts n = 0;
+SizeCenti OrderManager::open_centi(const std::string& market, Side side) const {
+    SizeCenti n = 0;
     for (const auto& o : orders_) {
         if (o.market == market && o.side == side) {
-            n += o.remaining;
+            n += o.remaining_centi;
         }
     }
     return n;
 }
 
-Contracts OrderManager::open_size(Side side) const {
-    Contracts n = 0;
+SizeCenti OrderManager::open_centi(Side side) const {
+    SizeCenti n = 0;
     for (const auto& o : orders_) {
         if (o.side == side) {
-            n += o.remaining;
+            n += o.remaining_centi;
         }
     }
     return n;

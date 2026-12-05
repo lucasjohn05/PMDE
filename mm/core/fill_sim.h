@@ -54,7 +54,7 @@ class FillSim {
   private:
     struct SimOrder {
         PlaceOrder order;
-        Contracts remaining = 0;
+        SizeCenti remaining_centi = 0;
         TimeMs live_at = 0;
         TimeMs cancel_at = -1;  // -1: not cancelled
         bool acked = false;

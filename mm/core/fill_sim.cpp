@@ -5,7 +5,7 @@
 namespace mm {
 
 void FillSim::place(const PlaceOrder& o, TimeMs ts) {
-    orders_.push_back({o, o.size, ts + cfg_.latency_ms, -1, false});
+    orders_.push_back({o, SizeCenti{o.size} * 100, ts + cfg_.latency_ms, -1, false});
 }
 
 void FillSim::cancel(const CancelOrder& c, TimeMs ts) {
@@ -57,26 +57,26 @@ bool FillSim::crosses(const SimOrder& o, const Trade& t) const {
 
 std::vector<ExecReport> FillSim::on_trade(const Trade& t) {
     std::vector<ExecReport> out = advance(t.ts);
-    // Whole contracts only: our orders are whole, and a fractional print
-    // fills the whole part.
-    auto available = static_cast<Contracts>(std::min<SizeCenti>(t.count / 100, kMaxFeeContracts));
+    // Kalshi fills hundredths of a contract, so a fractional print fills
+    // us fractionally.
+    SizeCenti available = t.count;
     for (auto it = orders_.begin(); it != orders_.end() && available > 0;) {
         SimOrder& o = *it;
         if (o.order.market != t.market || o.live_at > t.ts || !crosses(o, t)) {
             ++it;
             continue;
         }
-        const Contracts n = std::min(o.remaining, available);
+        const SizeCenti n = std::min(o.remaining_centi, available);
         available -= n;
-        o.remaining -= n;
+        o.remaining_centi -= n;
         ExecReport r = exec_report(ExecKind::kFill, o.order.client_id, o.order.market, t.ts);
         r.side = o.order.side;
         r.price = o.order.price;
-        r.size = n;
+        r.size_centi = n;
         r.maker = true;
         r.fee = maker_fee(fees_, n, o.order.price);
         out.push_back(r);
-        if (o.remaining == 0) {
+        if (o.remaining_centi == 0) {
             it = orders_.erase(it);
         } else {
             ++it;

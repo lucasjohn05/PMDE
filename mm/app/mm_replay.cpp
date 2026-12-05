@@ -51,6 +51,15 @@ std::string dollars(Money m) {
     return buf;
 }
 
+// Hundredths of a contract as "12.34".
+std::string contracts(SizeCenti c) {
+    char buf[32];
+    const SizeCenti a = c < 0 ? -c : c;
+    std::snprintf(buf, sizeof buf, "%s%lld.%02lld", c < 0 ? "-" : "",
+                  static_cast<long long>(a / 100), static_cast<long long>(a % 100));
+    return buf;
+}
+
 template <typename T>
 T open_and(const std::string& path, T (*load)(std::istream&)) {
     std::ifstream f(path);
@@ -206,7 +215,7 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
     io::ReplaySource source(reader, load_trades(args));
     std::set<std::string> skipped;
     std::size_t fills = 0;
-    Contracts volume = 0;
+    SizeCenti volume = 0;
     bool params_set = false;
     TimeMs last_ts = 0;
 
@@ -225,7 +234,7 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
         for (const ExecReport& r : reports) {
             if (r.kind == ExecKind::kFill) {
                 ++fills;
-                volume += r.size;
+                volume += r.size_centi;
             }
             execute(strategy.on_exec(r), r.ts);
         }
@@ -282,9 +291,9 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
         }
     }
     const Inventory& inv = strategy.inventory();
-    std::cout << "replay " << params.event << ": " << fills << " fills, " << volume
-              << " contracts, fees " << dollars(inv.fees()) << ", ladder net " << inv.ladder_net()
-              << " contracts\n";
+    std::cout << "replay " << params.event << ": " << fills << " fills, " << contracts(volume)
+              << " contracts, fees " << dollars(inv.fees()) << ", ladder net "
+              << contracts(inv.ladder_net_centi()) << " contracts\n";
     std::cout << (settled == inv.positions().size() ? "P&L after fees, settled: "
                                                     : "P&L after fees, open positions marked "
                                                       "to liquidation: ")

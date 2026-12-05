@@ -47,12 +47,12 @@ struct ExecReport {
     std::string client_id;
     std::string market;
     TimeMs ts = 0;
-    Side side = Side::kBuy;  // fills
-    Price price = 0;         // fills: the price we traded at
-    Contracts size = 0;      // fills: contracts traded
-    bool maker = true;       // fills
-    Money fee = 0;           // fills: the fee charged
-    std::string reason;      // rejects
+    Side side = Side::kBuy;    // fills
+    Price price = 0;           // fills: the price we traded at
+    SizeCenti size_centi = 0;  // fills: hundredths of a contract (Kalshi fills fractions)
+    bool maker = true;         // fills
+    Money fee = 0;             // fills: the fee charged
+    std::string reason;        // rejects
 };
 
 const char* to_string(ExecKind k);
@@ -73,7 +73,7 @@ struct WorkingOrder {
     std::string market;
     Side side = Side::kBuy;
     Price price = 0;
-    Contracts remaining = 0;
+    SizeCenti remaining_centi = 0;
     State state = State::kPendingNew;
 };
 
@@ -106,9 +106,9 @@ class OrderManager {
     // (a fill for it still counts in the inventory: see Strategy).
     bool on_exec(const ExecReport& r);
 
-    // Worst-case exposure: the contracts that could still trade.
-    Contracts open_size(const std::string& market, Side side) const;
-    Contracts open_size(Side side) const;
+    // Worst-case exposure: what could still trade, in hundredths.
+    SizeCenti open_centi(const std::string& market, Side side) const;
+    SizeCenti open_centi(Side side) const;
 
     const std::vector<WorkingOrder>& orders() const { return orders_; }
 

@@ -60,8 +60,8 @@ TEST(EventLog, EveryRecordHasTimeAndKind) {
         RiskRejectLog{7, PlaceOrder{"", "M", Side::kBuy, 4000, 3}, RiskReject::kNetExposure},
     };
     ExecReport f = exec_report(ExecKind::kFill, "id", "M", 8);
-    f.size = 3;
-    recs.push_back(ExecLog{f, 3});
+    f.size_centi = 300;
+    recs.push_back(ExecLog{f, 300});
     for (const auto& r : recs) {
         const auto j = mm::log::to_json(r);
         EXPECT_TRUE(j.contains("t"));
@@ -69,7 +69,7 @@ TEST(EventLog, EveryRecordHasTimeAndKind) {
     }
     EXPECT_EQ(mm::log::to_json(recs[1])["side"], "sell");
     EXPECT_EQ(mm::log::to_json(recs[2])["reason"], "net_exposure");
-    EXPECT_EQ(mm::log::to_json(recs[3])["position_after"], 3);
+    EXPECT_EQ(mm::log::to_json(recs[3])["position_after_centi"], 300);
 }
 
 }  // namespace

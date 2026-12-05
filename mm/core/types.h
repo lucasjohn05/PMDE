@@ -22,15 +22,18 @@ constexpr bool valid_price(Price p) { return p >= kMinPrice && p <= kMaxPrice; }
 // The NO side of a YES price: buying NO at 10000 - p is selling YES at p.
 constexpr Price complement(Price p) { return kMaxPrice - p; }
 
-// Book sizes as Kalshi reports them: hundredths of a contract (count_fp
-// has two decimals). Only the market's sizes are fractional; ours are not.
+// Hundredths of a contract, as Kalshi reports sizes (count_fp has two
+// decimals): the market's sizes, and our fills and positions, since Kalshi
+// fills fractions even of whole-contract orders (decisions D30).
 using SizeCenti = std::int64_t;
 
-// Our own order sizes and positions: whole contracts.
+// Our order sizes, and risk limits: whole contracts.
 using Contracts = std::int32_t;
 
-// Money in ten-thousandths of a dollar, so a Price times Contracts is
-// Money with no conversion: 10 contracts at 4100 bps cost 41000, $4.10.
+// Money in ten-thousandths of a dollar. A Price times Contracts is Money
+// with no conversion (10 contracts at 4100 bps cost 41000, $4.10), and a
+// Price on the 1c tick times SizeCenti is Money x 100 exactly (0.37
+// contracts at 4100 bps cost 1517, $0.1517).
 using Money = std::int64_t;
 
 inline constexpr Money kCent = 100;

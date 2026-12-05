@@ -16,17 +16,13 @@ void walk(const std::vector<Quote>& bids, const std::vector<Quote>& asks, const 
     while (bi < bids.size() && ai < asks.size() && bids[bi].price > asks[ai].price) {
         const SizeCenti take = std::min(bid_left, ask_left);
         v.crossable_size += take;
-        // Money and fees on whole contracts: Kalshi fills whole and
-        // fractional contracts, but a fee is defined per order of C
-        // contracts and we only ever trade whole ones.
-        const auto whole =
-            static_cast<Contracts>(std::min<SizeCenti>(take / 100, kMaxFeeContracts));
-        if (whole > 0) {
-            const Money gross = static_cast<Money>(bids[bi].price - asks[ai].price) * whole;
-            v.crossable_gross += gross;
-            v.crossable_net += gross - taker_fee(fees, whole, asks[ai].price) -
-                               taker_fee(fees, whole, bids[bi].price);
-        }
+        // Kalshi trades hundredths of a contract, so the fractional part
+        // counts too. Each step is charged as its own pair of taker orders,
+        // which overstates fees a little (each rounds up to the cent).
+        const Money gross = static_cast<Money>(bids[bi].price - asks[ai].price) * take / 100;
+        v.crossable_gross += gross;
+        v.crossable_net +=
+            gross - taker_fee(fees, take, asks[ai].price) - taker_fee(fees, take, bids[bi].price);
         bid_left -= take;
         ask_left -= take;
         if (bid_left == 0 && ++bi < bids.size()) {

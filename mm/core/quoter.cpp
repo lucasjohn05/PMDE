@@ -37,11 +37,11 @@ std::vector<Price> fair_sensitivity(const ModelParams& p, std::span<const Strike
 
 std::vector<TargetQuote> make_quotes(const Ladder& ladder, std::span<const StrikeFair> fairs,
                                      std::span<const Price> sensitivity,
-                                     std::span<const Contracts> positions, Contracts ladder_net,
-                                     const QuoterConfig& cfg) {
+                                     std::span<const SizeCenti> positions_centi,
+                                     SizeCenti ladder_net_centi, const QuoterConfig& cfg) {
     const auto& rungs = ladder.rungs();
     const std::size_t n = rungs.size();
-    if (fairs.size() != n || sensitivity.size() != n || positions.size() != n) {
+    if (fairs.size() != n || sensitivity.size() != n || positions_centi.size() != n) {
         throw std::invalid_argument("make_quotes: inputs must be aligned with the ladder");
     }
     std::vector<TargetQuote> q(n);
@@ -53,8 +53,9 @@ std::vector<TargetQuote> make_quotes(const Ladder& ladder, std::span<const Strik
         t.half_spread = std::clamp<Price>(
             cfg.base_half_spread + static_cast<Price>(std::lround(widen)), cfg.base_half_spread,
             std::max(cfg.base_half_spread, cfg.max_half_spread));
-        t.skew =
-            -(cfg.skew_per_contract * positions[i] + cfg.ladder_skew_per_contract * ladder_net);
+        const SizeCenti skew_x100 = cfg.skew_per_contract * positions_centi[i] +
+                                    cfg.ladder_skew_per_contract * ladder_net_centi;
+        t.skew = static_cast<Price>(-skew_x100 / 100);
         if (!rungs[i].book.trusted()) {
             continue;  // never quote off a stale book
         }
