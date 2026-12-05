@@ -5,7 +5,8 @@
 writes data/KXAAAGASD-26DEC05.trades.jsonl (every trade of every rung, one
 per line, oldest first, as GET /markets/trades returns them) and
 data/KXAAAGASD-26DEC05.markets.json (the event's markets, with results once
-settled).
+settled) and data/KXAAAGASD-26DEC05.series.json (its series, as GET
+/series/{ticker} returns it: mm_replay's --series, for the fees).
 """
 
 import argparse
@@ -33,7 +34,10 @@ def main(argv=None):
         trades.extend(ts)
     # Oldest first across markets; each market's own order is kept for ties.
     trades.sort(key=lambda t: t["created_time"])
+    _, series = kalshi_public.event_series(args.event)
     os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, f"{args.event}.series.json"), "w", newline="\n") as f:
+        json.dump(series, f, indent=1, sort_keys=True)
     with open(os.path.join(args.out, f"{args.event}.trades.jsonl"), "w", newline="\n") as f:
         for t in trades:
             f.write(json.dumps(t, sort_keys=True) + "\n")

@@ -24,8 +24,9 @@ the latest market data. The `run` and `exit` lines are local time.
 | `fill` | some of our order traded | `client_id`, `market`, `side`, `price`, `size_centi`, `maker`, `fee_e4`, `position_after_centi` |
 | `risk_reject` | an order failed the pre-send check and was not sent | `market`, `side`, `price`, `size`, `reason` (killed, stale_book, price, size, strike_position, net_exposure, daily_loss) |
 | `kill` | stopped quoting for good | `reason` |
+| `fee_check` | live: one of our real fills, Kalshi's fee next to our model's | `trade_id`, `market`, `maker`, `price`, `size_centi`, `fee_e4` (Kalshi's `fee_cost`, rounded up to 1e-4), `expected_e4`, `ok` |
 | `halt` / `resume` | live: quoting paused (everything cancelled) or restarted | `reason` (halt) |
-| `run` | first line | `mode` (replay, dry_run, live), `event`, `queue`, `latency_ms`, `params`; mm_live adds `env`, `markets`, `order_prefix`, `close` |
+| `run` | first line | `mode` (replay, dry_run, live), `event`, `queue`, `latency_ms`, `params`, `fees` (series, fee_type, fee_multiplier_ppm, taker/maker rate ppm); mm_live adds `env`, `markets`, `order_prefix`, `close` |
 | `feed` | mm_live: a websocket feed connected or was lost | `feed` (market, user), `up`, `reason`, `drops` |
 | `reconcile` | live: REST positions compared with the inventory | `ok`; on a mismatch `market`, `ours_centi`, `exchange_centi`; on failure `error` |
 | `orphan` | live: a resting order of ours the strategy did not know, being cancelled | `client_id`, `market` |

@@ -22,6 +22,9 @@ LiveLoop::LiveLoop(Strategy& strategy, log::EventLog& log, LiveConfig cfg, Send 
       cfg_(std::move(cfg)),
       send_(std::move(send)),
       positions_(std::move(positions)) {
+    if (!cfg_.fees.is_set()) {
+        throw std::invalid_argument("live loop: no fee schedule (it comes from the series API)");
+    }
     if (cfg_.dry_run) {
         sim_.emplace(cfg_.sim, cfg_.fees);
     } else if (!send_ || !positions_) {
@@ -137,7 +140,23 @@ void LiveLoop::handle(const io::LiveEvent& e, TimeMs now) {
                 r.price = f.yes_price;
                 r.size_centi = f.count;
                 r.maker = !f.is_taker;
-                r.fee = f.fee;
+                r.fee = f.fee;  // the inventory books Kalshi's fee, not ours
+                if (f.count > 0 && valid_price(f.yes_price)) {
+                    // Our fee model against Kalshi's, on every real fill
+                    // (open-questions Q2, Q3).
+                    const Money expected = r.maker ? maker_fee(cfg_.fees, f.count, f.yes_price)
+                                                   : taker_fee(cfg_.fees, f.count, f.yes_price);
+                    log_line({{"t", now + offset_},
+                              {"kind", "fee_check"},
+                              {"trade_id", f.trade_id},
+                              {"market", f.market},
+                              {"maker", r.maker},
+                              {"price", f.yes_price},
+                              {"size_centi", f.count},
+                              {"fee_e4", f.fee},
+                              {"expected_e4", expected},
+                              {"ok", expected == f.fee}});
+                }
                 exec(r, now);
             },
             [&](const io::WsUserOrder& u) {

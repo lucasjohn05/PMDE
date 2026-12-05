@@ -21,6 +21,8 @@ namespace mm {
 struct StrategyConfig {
     QuoterConfig quoter;
     RiskLimits risk;
+    // From Kalshi's series API (io/series_fees.h). The Strategy refuses an
+    // unset schedule.
     FeeSchedule fees;
     // Replace a resting order only when its target price moves at least
     // this far. One tick: any change.

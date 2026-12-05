@@ -19,28 +19,38 @@ Step 3) and reads only that. Until the gas model writes it,
 AAA value, sigma from recent daily changes) so replay runs end to end.
 **To settle.** The gas model writes the file, or ladder-mm also reads a grid.
 
-### Q2. Do makers pay a fee on a `quadratic` series?
+### Q2. Do makers pay a fee on a `quadratic` series? (closed 2026-12-05, pending one fill)
 
-KXAAAGASD's `fee_type` is `quadratic`. The Get Series docs say
-`quadratic_with_maker_fees` is "the General Trading Fees Table with maker
-fees described in the Maker Fees section", implying plain `quadratic` has
-no maker fee. No page says so outright, and the fee schedule PDF was not
-re-read.
-**Assumption.** Makers pay 0.25 x the taker rate (0.0175 x C x P x (1-P),
-rounded up to the cent), as on `quadratic_with_maker_fees` series. This
-overstates cost if the true maker fee is zero, never understates it.
-**To settle.** The fee schedule PDF, or the `fee_cost` on our first live
-maker fill.
+Kalshi's series API gives `fee_type` and one `fee_multiplier`. There is no
+maker multiplier field anywhere in the API. The docs define `fee_type` as
+`quadratic` (General Trading Fees Table), `quadratic_with_maker_fees` (the
+same "with maker fees described in the Maker Fees section"),
+`quadratic_with_combo_maker_fees` (a 0.5 maker multiplier instead of
+0.25) or `flat`. So maker fees are a property of the fee type, and
+`quadratic` has none. KXAAAGASD and every state gas series were
+`quadratic` x1 on 2026-12-05, with no scheduled series fee change and no
+event override.
+**Now.** Fees come from the series API at startup (decisions D38): taker
+0.07 x multiplier, maker 0. Every other fee type is refused. For those,
+the docs do not say whether `fee_multiplier` scales the maker rate.
+**Still to confirm.** `mm_live` logs a `fee_check` line on every real fill,
+with Kalshi's `fee_cost` next to ours. The first maker fill shows whether
+it is 0.
 
-### Q3. Fee rounding
+### Q3. Fee rounding: to the cent or to $0.0001?
 
-The docs (`getting_started/fee_rounding`) compute fees to $0.000001 and
-then charge a rounding fee to align the balance to $0.01 (non-direct
-members). PMDE's `fees.yaml` reads the fee schedule as "round each order's
-fee up to the next cent".
-**Assumption.** Round each order's fee up to the cent: never less than
-either reading.
-**To settle.** Compare `fee_cost` on live fills.
+The docs (`getting_started/fee_rounding`) compute each trade's fee to
+$0.000001, rounded up. A rounding fee then aligns the balance to $0.0001
+for direct members or to $0.01 for everyone else, and a per-order
+accumulator rebates what the rounding overcharged. PMDE's `fees.yaml` reads
+the fee schedule as "round each order's fee up to the next cent". Which
+precision applies to this account is not known.
+**Assumption.** Each fill's fee is rounded up to the cent. That is never
+less than either reading, so backtest P&L errs low, by at most 1c a fill.
+Live P&L is not affected: the inventory books Kalshi's `fee_cost`.
+**To settle.** The first real taker fill: its `fee_check` line compares
+`fee_cost` with ours. With no maker fee on KXAAAGASD, only taker fills
+(which ladder-mm does not seek) can settle it.
 
 ### Q4. What `post_only` does
 

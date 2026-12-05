@@ -97,6 +97,14 @@ class KalshiRest {
 
     // Public: no credentials needed. Every market of the event.
     std::vector<RungInfo> event_markets(const std::string& event_ticker);
+    // GET /events/{ticker}'s "event" object (its markets left out).
+    nlohmann::json event(const std::string& event_ticker);
+    // GET /series/{ticker}, whole: io/series_fees.h reads it.
+    nlohmann::json series(const std::string& series_ticker);
+    // Scheduled fee changes of a series, and fee overrides of an event,
+    // whole (io/series_fees.h, check_fee_changes).
+    nlohmann::json series_fee_changes(const std::string& series_ticker);
+    nlohmann::json event_fee_changes(const std::string& event_ticker);
 
     // Authenticated, read-only.
     Balance balance();

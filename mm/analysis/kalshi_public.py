@@ -57,6 +57,18 @@ def event_markets(event_ticker, get=_get):
     return sorted(markets, key=lambda m: m["ticker"])
 
 
+def event_series(event_ticker, get=_get):
+    """The event's series and its GET /series/{ticker} response, whole.
+
+    mm_replay reads the series' fees from it (fee_type, fee_multiplier).
+    """
+    event = get(f"/events/{event_ticker}", {}).get("event") or {}
+    series = event.get("series_ticker")
+    if not series:
+        raise ValueError(f"{event_ticker}: no series_ticker in GET /events")
+    return series, get(f"/series/{series}", {})
+
+
 def market_trades(ticker, get=_get, spacing_s=_SPACING_S):
     """Every trade of one market, oldest first.
 

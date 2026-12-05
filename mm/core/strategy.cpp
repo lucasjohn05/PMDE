@@ -1,6 +1,7 @@
 #include "core/strategy.h"
 
 #include <cstdlib>
+#include <stdexcept>
 #include <type_traits>
 
 namespace mm {
@@ -12,7 +13,11 @@ void Output::append(Output&& o) {
                 std::make_move_iterator(o.logs.end()));
 }
 
-Strategy::Strategy(StrategyConfig cfg) : cfg_(std::move(cfg)), orders_(cfg_.order_prefix) {}
+Strategy::Strategy(StrategyConfig cfg) : cfg_(std::move(cfg)), orders_(cfg_.order_prefix) {
+    if (!cfg_.fees.is_set()) {
+        throw std::invalid_argument("strategy: no fee schedule (it comes from the series API)");
+    }
+}
 
 Output Strategy::add_rung(TimeMs ts, const std::string& market, StrikeE4 strike) {
     Output out;

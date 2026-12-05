@@ -31,6 +31,7 @@
 #include "io/kalshi_ws.h"
 #include "io/order_sender.h"
 #include "io/rfc3339.h"
+#include "io/series_fees.h"
 
 namespace {
 
@@ -100,6 +101,18 @@ int run(const app::Args& args) {
         tickers.push_back(r.ticker);
         close_ms = std::max(close_ms, r.close_ms);
     }
+    // Fees: from Kalshi, for the event's own series, or not at all.
+    const std::string series = reader.event(params.event).value("series_ticker", "");
+    if (series != cfg.series) {
+        throw std::runtime_error(params.event + " belongs to series \"" + series +
+                                 "\", the config's series is " + cfg.series);
+    }
+    const io::SeriesFees fees = io::series_fees_from_json(reader.series(series));
+    io::check_fee_changes(reader.series_fee_changes(series), reader.event_fee_changes(params.event),
+                          io::system_clock_ms(), close_ms);
+    cfg.strategy.fees = fees.schedule;
+    std::cerr << "mm_live: fees " << io::describe(fees) << "\n";
+
     auto ladder_positions = [&reader, &tickers] {
         std::map<std::string, SizeCenti> out;
         for (const auto& p : reader.positions()) {
@@ -141,6 +154,7 @@ int run(const app::Args& args) {
                    {"close", io::format_rfc3339_ms(close_ms)},
                    {"queue", io::to_string(cfg.fill_sim.queue)},
                    {"latency_ms", cfg.fill_sim.latency_ms},
+                   {"fees", io::to_json(fees)},
                    {"params",
                     {{"mean", params.mean},
                      {"sigma", params.sigma},

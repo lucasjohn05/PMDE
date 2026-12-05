@@ -459,3 +459,25 @@ REST with the same key worked throughout. Go's websocket client, which
 PMDE uses, sends no Origin, which is why PMDE never hit it.
 **Rejected.** Patching IXWebSocket (a fork to maintain for one header).
 
+## D38. Fees come from Kalshi's series API, never from config
+
+**What.** At startup, `mm_live` takes the event's `series_ticker` (GET
+/events), reads `fee_type` and `fee_multiplier` (GET /series), and checks
+GET /series/fee_changes and /events/fee_changes. It refuses to run if a
+field is missing, the type is not `quadratic`, a series fee change takes
+effect before the close, or the event has a fee override. The schedule is
+logged (stderr and the `run` line). `quadratic` means taker 0.07 x
+multiplier x C x P x (1-P) and no maker fee. `mm_replay` reads the same
+response from a file (`--series`, saved by `analysis/fetch_trades.py`) and
+has no default either. `FeeSchedule` starts unset, and an unset schedule
+throws when used, so nothing can quote on a fee nobody read. Live, the
+inventory books Kalshi's `fee_cost`, and each fill logs a `fee_check`
+against our model.
+**Why.** You asked for the fees Kalshi says, not ours. A config value
+goes stale silently. The API has no maker multiplier: whether makers pay
+is part of `fee_type`, and the docs define it for each type.
+**Rejected.** Charging 0.0175 on maker fills "to be safe" (the old Q2
+assumption): it understated backtest P&L for a fee that does not exist.
+Supporting `quadratic_with_maker_fees` by guessing whether the multiplier
+applies to the maker rate: no gas series uses it.
+

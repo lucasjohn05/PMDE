@@ -4,8 +4,23 @@
 #include <vector>
 
 #include "core/events.h"
+#include "core/fees.h"
+#include "core/strategy.h"
 
 namespace mm::test {
+
+// KXAAAGASD's fees as Kalshi's series API gives them (quadratic x1: no
+// maker fee).
+inline FeeSchedule gas_fees() { return quadratic_fees(1'000'000); }
+
+// A schedule with maker fees (0.0175), to test the maker path.
+inline FeeSchedule with_maker_fees() { return {kTakerRatePpm, kMakerRatePpm, 1'000'000}; }
+
+inline StrategyConfig strategy_config() {
+    StrategyConfig c;
+    c.fees = gas_fees();
+    return c;
+}
 
 // A snapshot from YES-book prices: bids as YES bids, asks as YES asks
 // (stored the Kalshi way, as NO bids at 10000 - ask). Sizes in contracts.

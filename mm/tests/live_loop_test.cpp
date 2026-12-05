@@ -25,7 +25,7 @@ ModelParams params() {
 struct Rig {
     std::ostringstream log_text;
     log::EventLog log{log_text};
-    Strategy s{StrategyConfig{}};  // order prefix "mm"
+    Strategy s{test::strategy_config()};  // order prefix "mm"
     std::vector<io::SendAction> sent;
     std::map<std::string, SizeCenti> exchange_positions;
     std::optional<LiveLoop> loop;
@@ -36,6 +36,7 @@ struct Rig {
         s.on_params(0, params());
         LiveConfig cfg;
         cfg.dry_run = dry_run;
+        cfg.fees = test::gas_fees();
         cfg.kill_file = std::move(kill_file);
         cfg.sim.latency_ms = 100;
         cfg.order_prefix = "mm";
@@ -179,6 +180,37 @@ TEST(LiveLoop, FeedFillsReachTheInventory) {
     f.market = "SOMETHING-ELSE";
     r.loop->handle(f, 1400);
     EXPECT_EQ(r.s.inventory().positions().size(), 1u);
+}
+
+TEST(LiveLoop, EveryRealFillIsCheckedAgainstOurFeeModel) {
+    Rig r(false);
+    r.books(1000);
+    r.loop->handle(io::FeedStatus{"user", true, "", 0, 1100}, 1100);
+    io::WsFill f;
+    f.trade_id = "t1";
+    f.market = "G-3.480";
+    f.yes_price = 4000;
+    f.count = 1000;
+    f.is_taker = false;
+    f.fee = 0;  // quadratic: no maker fee
+    r.loop->handle(f, 1200);
+    f.trade_id = "t2";
+    f.is_taker = true;
+    f.fee = 1700;  // we expect 0.07 x 10 x 0.4 x 0.6 = 16.8c -> 17c
+    r.loop->handle(f, 1300);
+    f.trade_id = "t3";
+    f.fee = 1680;  // exact to the 1e-4 dollar: our cent rounding disagrees
+    r.loop->handle(f, 1400);
+    const std::string log = r.log_text.str();
+    EXPECT_NE(log.find(R"("expected_e4":0,"fee_e4":0,"kind":"fee_check","maker":true)"),
+              std::string::npos);
+    EXPECT_NE(log.find(R"("expected_e4":1700,"fee_e4":1700,"kind":"fee_check","maker":false)"),
+              std::string::npos);
+    EXPECT_NE(
+        log.find(
+            R"("expected_e4":1700,"fee_e4":1680,"kind":"fee_check","maker":false,"market":"G-3.480","ok":false)"),
+        std::string::npos);
+    EXPECT_EQ(r.s.inventory().fees(), 1700 + 1680) << "the inventory books Kalshi's fee";
 }
 
 TEST(LiveLoop, OrphanedOrderOfOursIsCancelled) {

@@ -67,6 +67,33 @@ TEST(KalshiRest, PositionsFollowTheCursorAndSignWithoutTheQuery) {
     rig.expect_signed(seen[1]);
 }
 
+TEST(KalshiRest, SeriesEventAndFeeChangesArePublicLookups) {
+    RestRig rig;
+    rig.kalshi.route("GET /trade-api/v2/events/G", 200,
+                     R"({"event": {"event_ticker": "G", "series_ticker": "S", "markets": [{}]}})");
+    rig.kalshi.route(
+        "GET /trade-api/v2/series/S", 200,
+        R"({"series": {"ticker": "S", "fee_type": "quadratic", "fee_multiplier": 1}})");
+    rig.kalshi.route("GET /trade-api/v2/series/fee_changes", 200,
+                     R"({"series_fee_change_arr": []})");
+    rig.kalshi.route("GET /trade-api/v2/events/fee_changes", 200,
+                     R"({"cursor": "", "event_fee_changes": []})");
+    auto c = rig.client();
+    const auto e = c.event("G");
+    EXPECT_EQ(e["series_ticker"], "S");
+    EXPECT_FALSE(e.contains("markets"));
+    EXPECT_EQ(c.series("S")["series"]["fee_type"], "quadratic");
+    EXPECT_TRUE(c.series_fee_changes("S")["series_fee_change_arr"].empty());
+    EXPECT_TRUE(c.event_fee_changes("G")["event_fee_changes"].empty());
+    const auto seen = rig.kalshi.seen();
+    ASSERT_EQ(seen.size(), 4u);
+    EXPECT_EQ(seen[2].uri, "/trade-api/v2/series/fee_changes?series_ticker=S");
+    EXPECT_EQ(seen[3].uri, "/trade-api/v2/events/fee_changes?limit=1000&event_ticker=G");
+    for (const auto& r : seen) {
+        EXPECT_EQ(r.headers.count("KALSHI-ACCESS-SIGNATURE"), 0u) << r.uri;
+    }
+}
+
 TEST(KalshiRest, RestingOrdersOnAnEvent) {
     RestRig rig;
     rig.kalshi.route("GET /trade-api/v2/portfolio/orders", 200,

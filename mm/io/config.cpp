@@ -59,9 +59,14 @@ void read_double(const json& j, const char* key, double& dst, double lo, double 
 
 Config load_config(std::istream& in) {
     const json j = json::parse(in);
+    if (j.contains("fees")) {
+        throw std::invalid_argument(
+            "config: \"fees\" is not configurable: fees come from Kalshi's series API "
+            "(io/series_fees.h)");
+    }
     only_keys(j, "config",
-              {"series", "quoter", "risk", "fees", "fill_sim", "replace_threshold",
-               "stop_before_close_ms", "comment"});
+              {"series", "quoter", "risk", "fill_sim", "replace_threshold", "stop_before_close_ms",
+               "comment"});
     Config c;
     c.series = j.value("series", c.series);
     StrategyConfig& s = c.strategy;
@@ -94,12 +99,6 @@ Config load_config(std::istream& in) {
         rl.daily_loss_cap = cap_dollars * 10000;
         read_int(*r, "min_price", rl.min_price, kTick, kMaxPrice - kTick);
         read_int(*r, "max_price", rl.max_price, kTick, kMaxPrice - kTick);
-    }
-    if (auto f = j.find("fees"); f != j.end()) {
-        only_keys(*f, "fees", {"taker_rate_ppm", "maker_rate_ppm", "multiplier_ppm"});
-        read_int(*f, "taker_rate_ppm", s.fees.taker_rate_ppm, 0, 1000000);
-        read_int(*f, "maker_rate_ppm", s.fees.maker_rate_ppm, 0, 1000000);
-        read_int(*f, "multiplier_ppm", s.fees.multiplier_ppm, 0, 1000000);
     }
     if (auto f = j.find("fill_sim"); f != j.end()) {
         only_keys(*f, "fill_sim", {"latency_ms", "queue"});

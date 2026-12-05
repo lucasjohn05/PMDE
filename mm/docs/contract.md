@@ -93,11 +93,11 @@ ladder's session, 08:00-23:59 ET.
 
 | | |
 |---|---|
-| `fee_type` | `quadratic` |
-| `fee_multiplier` | 1 |
+| `fee_type` | `quadratic` (GET /series/KXAAAGASD; `mm_live` reads it at startup) |
+| `fee_multiplier` | 1 (same) |
 | Taker fee | `roundup(0.07 x C x P x (1 - P))` to the next cent, per order, with C contracts at price P in dollars. From Kalshi's fee schedule PDF, as PMDE's `fees.yaml` records it (checked 2026-10-22) |
-| Maker fee | **Unconfirmed.** The API docs tie maker fees to `fee_type` `quadratic_with_maker_fees` ("General Trading Fees Table with maker fees described in the Maker Fees section"), which suggests a `quadratic` series has none. No page says so outright. ladder-mm charges the maker rate, 0.25 x the taker rate (0.0175), until this is confirmed: an overstated fee errs toward honest P&L. |
-| Rounding | Per the docs (`fee_rounding`), fees are computed to $0.000001, and a rounding fee aligns the balance change to $0.01 for non-direct members. ladder-mm rounds each order's fee up to the cent. That is never less than the true fee. |
+| Maker fee | None. The API docs define maker fees only for `fee_type` `quadratic_with_maker_fees` and `quadratic_with_combo_maker_fees`, and the API has no separate maker multiplier. ladder-mm reads `fee_type` and `fee_multiplier` from the series at startup and refuses every type but `quadratic` (decisions D38). The first live maker fill's `fee_cost` confirms it (open-questions Q2). |
+| Rounding | Per the docs (`fee_rounding`), fees are computed to $0.000001, and a rounding fee aligns the balance to $0.0001 for direct members or $0.01 for others, with a per-order accumulator that rebates the excess. ladder-mm rounds each fill's fee up to the cent, never less than the true fee. Unconfirmed against a real fill (open-questions Q3). |
 
 At P = 0.50, C = 10, the taker fee is roundup(0.175) = $0.18, or 180 bps
 on 10 contracts. That is 18 bps a contract, about 2c of edge needed per

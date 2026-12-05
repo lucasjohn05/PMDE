@@ -4,7 +4,8 @@
 //
 //   kalshi_check [--env prod|demo] [--event KXAAAGASD-26DEC05]
 //
-// With --event, lists the event's markets (public, no credentials). With
+// With --event, lists the event's markets and its series' fees (public, no
+// credentials), exactly as mm_live reads them at startup. With
 // KALSHI_KEY_ID and KALSHI_KEY_PATH set, also prints the balance and open
 // positions, which proves the key and the request signing work. Never
 // prints the key id or path.
@@ -15,6 +16,7 @@
 #include "app/args.h"
 #include "io/kalshi_rest.h"
 #include "io/rfc3339.h"
+#include "io/series_fees.h"
 
 int main(int argc, char** argv) {
     using namespace mm;
@@ -42,6 +44,13 @@ int main(int argc, char** argv) {
                             m.status.c_str(), io::format_rfc3339_ms(m.close_ms).c_str(),
                             m.result.empty() ? "" : "  result ", m.result.c_str());
             }
+            const std::string series = rest.event(*event).value("series_ticker", "");
+            const io::SeriesFees fees = io::series_fees_from_json(rest.series(series));
+            std::cout << "fees: " << io::describe(fees) << "\n";
+            io::check_fee_changes(rest.series_fee_changes(series), rest.event_fee_changes(*event),
+                                  io::system_clock_ms(),
+                                  markets.empty() ? 0 : markets.front().close_ms);
+            std::cout << "fee changes: none scheduled before the close, no event override\n";
         }
         if (!authed) {
             std::cout << "no credentials (KALSHI_KEY_ID, KALSHI_KEY_PATH): skipping balance and "

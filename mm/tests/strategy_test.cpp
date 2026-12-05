@@ -41,7 +41,7 @@ ModelParams params(double mean) {
 
 // Two rungs around a mean of 3.4825: fair about 70% and 30%.
 struct Rig {
-    Strategy s{StrategyConfig{}};
+    Strategy s{test::strategy_config()};
     Rig() {
         s.add_rung(0, "G-3.480", 34800);
         s.add_rung(0, "G-3.485", 34850);
@@ -49,6 +49,10 @@ struct Rig {
         s.on_market(snapshot("G-3.485", {{1000, 10}}, {{5000, 10}}, 1));
     }
 };
+
+TEST(Strategy, RefusesToRunWithoutAFeeSchedule) {
+    EXPECT_THROW(Strategy{StrategyConfig{}}, std::invalid_argument);
+}
 
 TEST(Strategy, NoQuotesWithoutParamsThenQuotesEveryRung) {
     Rig r;
@@ -150,7 +154,7 @@ TEST(Strategy, HaltCancelsEverythingAndResumeRequotes) {
 }
 
 TEST(Strategy, StopsQuotingBeforeTheClose) {
-    StrategyConfig cfg;
+    StrategyConfig cfg = test::strategy_config();
     cfg.stop_quoting_at = 1000;
     Strategy s(cfg);
     s.add_rung(0, "G-3.480", 34800);
@@ -161,7 +165,7 @@ TEST(Strategy, StopsQuotingBeforeTheClose) {
 }
 
 TEST(Strategy, RiskRejectsAreLoggedOnceAndNothingIsSent) {
-    StrategyConfig cfg;
+    StrategyConfig cfg = test::strategy_config();
     cfg.risk.max_order_size = 3;  // below the quote size of 5
     Strategy s(cfg);
     s.add_rung(0, "G-3.480", 34800);
@@ -174,7 +178,7 @@ TEST(Strategy, RiskRejectsAreLoggedOnceAndNothingIsSent) {
 }
 
 TEST(Strategy, DailyLossCapKills) {
-    StrategyConfig cfg;
+    StrategyConfig cfg = test::strategy_config();
     // $2. The fill below buys 5 at 70c with the bid at 50c: $1 down at
     // once, under the cap; the bid then collapses to 1c: $3.45 down.
     cfg.risk.daily_loss_cap = 20000;

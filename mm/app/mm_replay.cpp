@@ -2,11 +2,13 @@
 // live trader uses.
 //
 // Inconsistency report (Step 4):
-//   mm_replay --session KXAAAGASD-26DEC05.jsonl [--episodes episodes.jsonl]
+//   mm_replay --session KXAAAGASD-26DEC05.jsonl --series KXAAAGASD-26DEC05.series.json
+//             [--episodes episodes.jsonl]
 //
 // Backtest (Step 5): the full strategy against the recorded books, with
 // paper fills from the recorded trades (core/fill_sim.h):
 //   mm_replay --session KXAAAGASD-26DEC05.jsonl --params params.json \
+//             --series KXAAAGASD-26DEC05.series.json \
 //             --trades KXAAAGASD-26DEC05.trades.jsonl \
 //             [--markets KXAAAGASD-26DEC05.markets.json] [--config ladder-mm.json] \
 //             [--queue front_of_queue|through_only] --log events.jsonl
@@ -16,6 +18,10 @@
 //
 // --markets supplies results (to settle at the end) and close times (to
 // stop quoting stop_before_close_ms before the close).
+//
+// --series is Kalshi's GET /series/{ticker} response, saved by
+// analysis/fetch_trades.py: the fees (io/series_fees.h). It is required;
+// there is no default fee.
 
 #include <algorithm>
 #include <cstdio>
@@ -36,6 +42,7 @@
 #include "io/config.h"
 #include "io/replay_reader.h"
 #include "io/rfc3339.h"
+#include "io/series_fees.h"
 #include "log/event_log.h"
 #include "log/jsonl_writer.h"
 
@@ -67,6 +74,18 @@ T open_and(const std::string& path, T (*load)(std::istream&)) {
         throw std::runtime_error("cannot open " + path);
     }
     return load(f);
+}
+
+// The series' fees from --series, logged to stderr.
+io::SeriesFees load_fees(const app::Args& args) {
+    const std::string path = args.require("series");
+    std::ifstream f(path);
+    if (!f) {
+        throw std::runtime_error("cannot open " + path);
+    }
+    io::SeriesFees fees = io::series_fees_from_json(nlohmann::json::parse(f));
+    std::cerr << "mm_replay: fees " << io::describe(fees) << "\n";
+    return fees;
 }
 
 std::vector<Trade> load_trades(const app::Args& args) {
@@ -102,7 +121,7 @@ int run_consistency(const app::Args& args, std::istream& session_file) {
     io::SessionReader reader(session_file);
     io::ReplaySource source(reader, load_trades(args));
     Ladder ladder;
-    const FeeSchedule fees;
+    const FeeSchedule fees = load_fees(args).schedule;
     ViolationTracker tracker;
     std::set<std::string> skipped;
     std::vector<ViolationEpisode> all;
@@ -202,6 +221,12 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
     if (auto q = args.get("queue")) {
         cfg.fill_sim.queue = io::parse_queue_model(*q);
     }
+    const io::SeriesFees fees = load_fees(args);
+    if (fees.series != cfg.series) {
+        throw std::runtime_error("--series is " + fees.series + ", the config's series is " +
+                                 cfg.series);
+    }
+    cfg.strategy.fees = fees.schedule;
     cfg.strategy.order_prefix = "replay";
 
     std::ofstream log_file(args.require("log"));
@@ -246,6 +271,7 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
                      {"event", params.event},
                      {"queue", io::to_string(cfg.fill_sim.queue)},
                      {"latency_ms", cfg.fill_sim.latency_ms},
+                     {"fees", io::to_json(fees)},
                      {"params",
                       {{"mean", params.mean},
                        {"sigma", params.sigma},
@@ -305,9 +331,10 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
 
 int main(int argc, char** argv) {
     try {
-        const mm::app::Args args(
-            argc, argv,
-            {"session", "trades", "episodes", "params", "markets", "config", "log", "queue"}, {});
+        const mm::app::Args args(argc, argv,
+                                 {"session", "series", "trades", "episodes", "params", "markets",
+                                  "config", "log", "queue"},
+                                 {});
         std::ifstream session(args.require("session"));
         if (!session) {
             throw std::runtime_error("cannot open " + args.require("session"));

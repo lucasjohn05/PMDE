@@ -23,14 +23,14 @@ TEST(Consistency, OrderedLadderHasNoViolation) {
     l.apply(snapshot("A", {{6000, 10}}, {{6200, 10}}));
     l.apply(snapshot("B", {{4000, 10}}, {{4200, 10}}));
     l.apply(snapshot("C", {{2000, 10}}, {{2200, 10}}));
-    EXPECT_TRUE(find_violations(l, FeeSchedule{}).empty());
+    EXPECT_TRUE(find_violations(l, test::gas_fees()).empty());
 }
 
 TEST(Consistency, LockedIsNotAViolation) {
     Ladder l = ladder();
     l.apply(snapshot("A", {{4000, 10}}, {{4200, 10}}));
     l.apply(snapshot("B", {{4200, 10}}, {{4400, 10}}));  // B's bid equals A's ask
-    EXPECT_TRUE(find_violations(l, FeeSchedule{}).empty());
+    EXPECT_TRUE(find_violations(l, test::gas_fees()).empty());
 }
 
 TEST(Consistency, HarderBidAboveEasierAskWithDepth) {
@@ -39,7 +39,7 @@ TEST(Consistency, HarderBidAboveEasierAskWithDepth) {
     l.apply(snapshot("A", {{3800, 10}}, {{4000, 5}, {4100, 10}, {4500, 100}}));
     // B's bids: 43c x 8, 42c x 20, 39c x 50.
     l.apply(snapshot("B", {{4300, 8}, {4200, 20}, {3900, 50}}, {{4600, 10}}));
-    auto v = find_violations(l, FeeSchedule{});
+    auto v = find_violations(l, test::gas_fees());
     ASSERT_EQ(v.size(), 1u);
     EXPECT_EQ(v[0].easy_market, "A");
     EXPECT_EQ(v[0].hard_market, "B");
@@ -62,13 +62,13 @@ TEST(Consistency, NonAdjacentAndStaleRungs) {
     Ladder l = ladder();
     l.apply(snapshot("A", {{3000, 10}}, {{3500, 10}}));
     l.apply(snapshot("C", {{3600, 4}}, {{3900, 10}}));  // C (hardest) bids above A's ask
-    auto v = find_violations(l, FeeSchedule{});         // B has no book yet
+    auto v = find_violations(l, test::gas_fees());      // B has no book yet
     ASSERT_EQ(v.size(), 1u);
     EXPECT_EQ(v[0].easy, 0u);
     EXPECT_EQ(v[0].hard, 2u);
     EXPECT_EQ(v[0].edge, 100);
     l.apply(BookStale{"C", 0, "dropped"});
-    EXPECT_TRUE(find_violations(l, FeeSchedule{}).empty()) << "a stale book is never read";
+    EXPECT_TRUE(find_violations(l, test::gas_fees()).empty()) << "a stale book is never read";
 }
 
 TEST(Consistency, ReportsEveryBreachedPair) {
@@ -76,7 +76,7 @@ TEST(Consistency, ReportsEveryBreachedPair) {
     l.apply(snapshot("A", {{4000, 10}}, {{4500, 10}}));
     l.apply(snapshot("B", {{4600, 10}}, {{4700, 10}}));
     l.apply(snapshot("C", {{4800, 10}}, {{4900, 10}}));
-    auto v = find_violations(l, FeeSchedule{});
+    auto v = find_violations(l, test::gas_fees());
     ASSERT_EQ(v.size(), 3u);  // A-B, A-C, B-C
     EXPECT_EQ(v[0].hard_market, "B");
     EXPECT_EQ(v[1].hard_market, "C");

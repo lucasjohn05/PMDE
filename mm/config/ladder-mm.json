@@ -1,5 +1,5 @@
 {
-  "comment": "ladder-mm config. Prices and spreads in bps (100 = 1c); sizes in contracts. Unknown keys are errors.",
+  "comment": "ladder-mm config. Prices and spreads in bps (100 = 1c); sizes in contracts. Unknown keys are errors. Fees are not here: they come from Kalshi's series API.",
   "series": "KXAAAGASD",
   "quoter": {
     "base_half_spread": 200,
@@ -18,11 +18,6 @@
     "daily_loss_cap_dollars": 25,
     "min_price": 100,
     "max_price": 9900
-  },
-  "fees": {
-    "taker_rate_ppm": 70000,
-    "maker_rate_ppm": 17500,
-    "multiplier_ppm": 1000000
   },
   "fill_sim": {
     "latency_ms": 250,

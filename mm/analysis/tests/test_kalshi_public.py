@@ -24,6 +24,17 @@ class PaginateTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in got], [1, 2, 3, 4])
         self.assertEqual(calls, [("/markets/trades", ""), ("/markets/trades", "x")])
 
+    def test_event_series(self):
+        responses = {
+            "/events/E": {"event": {"event_ticker": "E", "series_ticker": "S"}},
+            "/series/S": {"series": {"ticker": "S", "fee_type": "quadratic", "fee_multiplier": 1}},
+        }
+        series, body = kalshi_public.event_series("E", get=lambda path, params: responses[path])
+        self.assertEqual(series, "S")
+        self.assertEqual(body["series"]["fee_type"], "quadratic")
+        with self.assertRaises(ValueError):
+            kalshi_public.event_series("E", get=lambda path, params: {"event": {}})
+
 
 if __name__ == "__main__":
     unittest.main()

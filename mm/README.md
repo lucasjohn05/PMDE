@@ -34,7 +34,10 @@ from Kalshi's websocket. Both call the same `Strategy` object.
 and a cancel takes as long to land, so an order can still fill while its
 cancel is in flight. A resting order fills only when a recorded trade prints
 **at or through** its price, on the side that would hit it. It fills at our
-limit price, as a maker paying the maker fee.
+limit price, as a maker, paying the series' maker fee: none on KXAAAGASD,
+whose `fee_type` is `quadratic`. Fees are never configured. `mm_live`
+reads them from Kalshi's series API at startup, and `mm_replay` from the
+series file `analysis/fetch_trades.py` saves (decisions D38).
 
 **The recording cannot tell us our place in the queue.** The default,
 `front_of_queue`, assumes we are first at our price, so a print *at* our
@@ -55,11 +58,12 @@ print fills us fractionally.
 ## Running a backtest
 
 ```
-python -m analysis.fetch_trades KXAAAGASD-26DEC05 --out data/     # trades + markets
+python -m analysis.fetch_trades KXAAAGASD-26DEC05 --out data/     # trades, markets, series
 python -m analysis.baseline_params KXAAAGASD-26DEC05 --out data/  # until the gas model writes params
 for q in front_of_queue through_only; do
   build/app/mm_replay --session KXAAAGASD-26DEC05.jsonl \
       --params data/KXAAAGASD-26DEC05.params.json \
+      --series data/KXAAAGASD-26DEC05.series.json \
       --trades data/KXAAAGASD-26DEC05.trades.jsonl \
       --markets data/KXAAAGASD-26DEC05.markets.json \
       --config config/ladder-mm.json --queue $q --log data/events.$q.jsonl
@@ -83,7 +87,8 @@ export KALSHI_KEY_PATH=/path/to/kalshi.pem
 build/app/kalshi_check --event KXAAAGASD-26DEC05
 ```
 
-This prints the event's markets, your balance and your open positions. Its
+This prints the event's markets, its series' fees as `mm_live` reads them,
+your balance and your open positions. Its
 REST client is read-only by construction and cannot send an order.
 
 ## Running live (dry run by default)

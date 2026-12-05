@@ -181,6 +181,26 @@ std::vector<MarketPosition> KalshiRest::positions() {
     return out;
 }
 
+json KalshiRest::event(const std::string& event_ticker) {
+    json page = call("GET", "/events/" + url_encode(event_ticker), false);
+    json e = page.value("event", json::object());
+    e.erase("markets");
+    return e;
+}
+
+json KalshiRest::series(const std::string& series_ticker) {
+    return call("GET", "/series/" + url_encode(series_ticker), false);
+}
+
+json KalshiRest::series_fee_changes(const std::string& series_ticker) {
+    return call("GET", "/series/fee_changes?series_ticker=" + url_encode(series_ticker), false);
+}
+
+json KalshiRest::event_fee_changes(const std::string& event_ticker) {
+    return call("GET", "/events/fee_changes?limit=1000&event_ticker=" + url_encode(event_ticker),
+                false);
+}
+
 std::vector<RestingOrder> KalshiRest::resting_orders(const std::string& event_ticker) {
     std::vector<RestingOrder> out;
     std::string cursor;

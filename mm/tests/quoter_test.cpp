@@ -176,7 +176,7 @@ TEST(Quoter, OurQuotesNeverContradictEachOther) {
             }
             ours.apply(snapshot(m, bids, asks));
         }
-        ASSERT_TRUE(find_violations(ours, FeeSchedule{}).empty()) << "trial " << trial;
+        ASSERT_TRUE(find_violations(ours, test::gas_fees()).empty()) << "trial " << trial;
     }
 }
 

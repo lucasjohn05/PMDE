@@ -34,6 +34,16 @@ TEST(Config, OverridesAndRejectsUnknownKeys) {
     EXPECT_THROW(load_config(range), std::invalid_argument);
 }
 
+TEST(Config, FeesAreNotConfigurable) {
+    std::istringstream in(R"({"fees":{"maker_rate_ppm":0}})");
+    try {
+        load_config(in);
+        FAIL() << "a fees block was accepted";
+    } catch (const std::invalid_argument& e) {
+        EXPECT_NE(std::string(e.what()).find("series API"), std::string::npos);
+    }
+}
+
 TEST(Config, QueueModelNames) {
     EXPECT_EQ(parse_queue_model("through_only"), QueueModel::kThroughOnly);
     EXPECT_STREQ(to_string(parse_queue_model("front_of_queue")), "front_of_queue");

@@ -3,7 +3,8 @@
 The first ladder recorded end to end and run through ladder-mm: the
 inconsistency report (Step 4) and a backtest of the full strategy (Step 5),
 scored by `analysis/mm_report.py` (Step 6). Written 2026-12-05 05:10Z,
-after the close and before settlement.
+after the close and before settlement. Rerun 13:05Z with the fees Kalshi's
+series API gives (decisions D38): no maker fee.
 
 ## What the data covers
 
@@ -17,8 +18,12 @@ after the close and before settlement.
 - **Params:** `analysis/baseline_params.py`, a drift baseline (mean
   $3.4978, sigma 0.0144, Student-t df 4, mean_se 0.0072). **This is not the
   gas model's forecast**, which does not write params yet.
-- **Settlement:** not published yet. Every position below is marked, not
-  settled.
+- **Fees:** `quadratic` x1, from GET /series/KXAAAGASD: taker 0.07 x C x
+  P x (1-P), no maker fee. The first version charged an assumed 0.0175 on
+  maker fills (the old open-questions Q2): $0.08 and $0.11 that do not
+  exist.
+- **Settlement:** not published at 13:05Z. Every position below is marked,
+  not settled.
 
 ## Ladder inconsistencies: none
 
@@ -40,9 +45,9 @@ net, $25 daily loss cap.
 |---|---:|---:|
 | fills / contracts | 5 / 25 | 7 / 25 |
 | where | 3.480 (15), 3.485 (10) | 3.480 (25) |
-| fees | $0.08 | $0.11 |
-| P&L marked to mid | +$1.57 | +$2.99 |
-| P&L marked to liquidation (bid) | -$3.68 | -$5.51 |
+| fees | $0.00 (all maker) | $0.00 (all maker) |
+| P&L marked to mid | +$1.65 | +$3.10 |
+| P&L marked to liquidation (bid) | -$3.60 | -$5.40 |
 | markout 1 min | +0.38c | -1.20c |
 | markout 15 min | -4.00c | -7.90c |
 | max drawdown (to mid) | $5.22 | $8.38 |
@@ -82,11 +87,14 @@ pessimistic run filled more contracts on 3.480.
 ## Reproduce
 
 ```
-python -m analysis.fetch_trades KXAAAGASD-26DEC05 --out data/mm
-build/app/mm_replay --session KXAAAGASD-26DEC05.jsonl --trades data/mm/KXAAAGASD-26DEC05.trades.jsonl
+python -m analysis.fetch_trades KXAAAGASD-26DEC05 --out data/mm   # trades, markets, series
+build/app/mm_replay --session KXAAAGASD-26DEC05.jsonl \
+      --series data/mm/KXAAAGASD-26DEC05.series.json \
+      --trades data/mm/KXAAAGASD-26DEC05.trades.jsonl
 for q in front_of_queue through_only; do
   build/app/mm_replay --session KXAAAGASD-26DEC05.jsonl \
       --params data/mm/KXAAAGASD-26DEC05.params.json \
+      --series data/mm/KXAAAGASD-26DEC05.series.json \
       --trades data/mm/KXAAAGASD-26DEC05.trades.jsonl \
       --markets data/mm/KXAAAGASD-26DEC05.markets.json \
       --config config/ladder-mm.json --queue $q --log data/mm/events.$q.jsonl

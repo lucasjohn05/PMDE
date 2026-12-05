@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_util.h"
+
 namespace mm {
 namespace {
 
@@ -24,8 +26,16 @@ std::vector<ExecReport> fills(const std::vector<ExecReport>& rs) {
     return out;
 }
 
+TEST(FillSim, MakerFillsOnAQuadraticSeriesAreFree) {
+    FillSim sim({0, QueueModel::kFrontOfQueue}, test::gas_fees());
+    sim.place(bid("b", 4000, 5), 0);
+    const auto r = fills(sim.on_trade(sell_yes(10, 3900, 5)));
+    ASSERT_EQ(r.size(), 1u);
+    EXPECT_EQ(r[0].fee, 0);
+}
+
 TEST(FillSim, AckAfterLatencyAndNoFillBeforeIt) {
-    FillSim sim({250, QueueModel::kFrontOfQueue}, FeeSchedule{});
+    FillSim sim({250, QueueModel::kFrontOfQueue}, test::with_maker_fees());
     sim.place(bid("b", 4000, 5), 1000);
     EXPECT_TRUE(sim.on_trade(sell_yes(1100, 3900, 10)).empty()) << "not resting yet";
     auto r = sim.on_trade(sell_yes(1300, 3900, 2));
@@ -40,7 +50,7 @@ TEST(FillSim, AckAfterLatencyAndNoFillBeforeIt) {
 
 TEST(FillSim, QueueModels) {
     for (QueueModel q : {QueueModel::kFrontOfQueue, QueueModel::kThroughOnly}) {
-        FillSim sim({0, q}, FeeSchedule{});
+        FillSim sim({0, q}, test::with_maker_fees());
         sim.place(bid("b", 4000, 5), 0);
         sim.place(ask("a", 4500, 5), 0);
         const bool front = q == QueueModel::kFrontOfQueue;
@@ -57,7 +67,7 @@ TEST(FillSim, QueueModels) {
 }
 
 TEST(FillSim, PartialAndFractionalFills) {
-    FillSim sim({0, QueueModel::kFrontOfQueue}, FeeSchedule{});
+    FillSim sim({0, QueueModel::kFrontOfQueue}, test::with_maker_fees());
     sim.place(bid("b", 4000, 5), 0);
     Trade t = sell_yes(10, 4000, 0);
     t.count = 350;  // 3.5 contracts: Kalshi fills fractions
@@ -71,7 +81,7 @@ TEST(FillSim, PartialAndFractionalFills) {
 }
 
 TEST(FillSim, CancelTakesLatencyToLand) {
-    FillSim sim({100, QueueModel::kFrontOfQueue}, FeeSchedule{});
+    FillSim sim({100, QueueModel::kFrontOfQueue}, test::with_maker_fees());
     sim.place(bid("b", 4000, 5), 0);
     sim.advance(100);
     sim.cancel({"b", "M"}, 500);
@@ -85,7 +95,7 @@ TEST(FillSim, CancelTakesLatencyToLand) {
 }
 
 TEST(FillSim, OnlyItsOwnMarket) {
-    FillSim sim({0, QueueModel::kFrontOfQueue}, FeeSchedule{});
+    FillSim sim({0, QueueModel::kFrontOfQueue}, test::with_maker_fees());
     sim.place(bid("b", 4000, 5), 0);
     Trade t = sell_yes(10, 3000, 5);
     t.market = "OTHER";

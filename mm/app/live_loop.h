@@ -41,7 +41,7 @@ struct LiveConfig {
     bool dry_run = true;
     std::string kill_file;  // its existence kills; empty for none
     FillSimConfig sim;      // dry run
-    FeeSchedule fees;       // dry run
+    FeeSchedule fees;       // the series' (io/series_fees.h): dry-run fills, live fee checks
     TimeMs close_ms = 0;    // kill at the market's close; 0 for none
     TimeMs cancel_wait_ms = 10000;
     TimeMs reconcile_retry_ms = 10000;

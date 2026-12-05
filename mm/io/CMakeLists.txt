@@ -10,6 +10,7 @@ add_library(mm_io STATIC
     kalshi_ws_parse.cpp
     order_sender.cpp
     replay_reader.cpp
+    series_fees.cpp
     rfc3339.cpp
 )
 target_include_directories(mm_io PUBLIC ${PROJECT_SOURCE_DIR})
