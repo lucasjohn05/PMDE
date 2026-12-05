@@ -51,3 +51,42 @@ struct Violation {
 std::vector<Violation> find_violations(const Ladder& ladder, const FeeSchedule& fees);
 
 }  // namespace mm
+
+namespace mm {
+
+// One violation of one rung pair, from when it was first seen to when it
+// was gone: how long the ladder contradicted itself, and how badly.
+struct ViolationEpisode {
+    std::string easy_market;
+    std::string hard_market;
+    StrikeE4 easy_strike = 0;
+    StrikeE4 hard_strike = 0;
+    TimeMs start = 0;
+    TimeMs end = 0;  // first time it was seen gone (or the last update, if open_at_end)
+    bool open_at_end = false;
+    int updates = 0;  // evaluations it was seen in
+    Price max_edge = 0;
+    SizeCenti max_top_size = 0;
+    SizeCenti max_crossable_size = 0;
+    Money max_crossable_gross = 0;
+    Money max_crossable_net = 0;  // the best net-of-fees value seen; may be negative
+    Price first_edge = 0;
+    SizeCenti first_top_size = 0;
+};
+
+// Turns a stream of find_violations results into episodes. Feed it every
+// evaluation, in time order; it returns the episodes that ended.
+class ViolationTracker {
+  public:
+    std::vector<ViolationEpisode> update(TimeMs ts, const std::vector<Violation>& now);
+
+    // Ends every open episode at ts, flagged open_at_end.
+    std::vector<ViolationEpisode> finish(TimeMs ts);
+
+    std::size_t open() const { return open_.size(); }
+
+  private:
+    std::vector<ViolationEpisode> open_;
+};
+
+}  // namespace mm

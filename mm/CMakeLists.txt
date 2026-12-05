@@ -48,6 +48,9 @@ FetchContent_MakeAvailable(ixwebsocket)
 
 # --- our code ----------------------------------------------------------------
 add_subdirectory(core)
+add_subdirectory(io)
+add_subdirectory(log)
+add_subdirectory(app)
 
 if(MM_BUILD_TESTS)
     FetchContent_Declare(googletest

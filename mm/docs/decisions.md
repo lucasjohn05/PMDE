@@ -140,3 +140,32 @@ reporting with its size and its cost after fees.
 **Rejected.** Neighbours only: misses exactly the case above. Checking
 butterfly or convexity conditions: those are no-arbitrage conditions for
 call prices, not for digitals.
+
+## D14. Replay order: the file's order for books, time order for trades
+
+**What.** `ReplaySource` emits book lines in file order (each connection's
+seq order) and slots each trade in before the first book line with a
+later Kalshi time. Lines without `ts_ms` are timed at `recv_ms` plus the
+last seen `ts_ms - recv_ms`.
+**Why.** Sorting book lines by time would reorder deltas from different
+connections or with equal timestamps, and a book applied out of order is
+wrong. Trades come from REST with Kalshi's clock, so they must be placed by
+Kalshi's clock, and PMDE's host clock was 2.7 s off in the smoke test.
+**Rejected.** Sorting everything by `recv_ms`: puts a different clock on
+the two streams.
+
+## D15. A line PMDE marked stale is a stale event, whatever its type
+
+**What.** Any session line with a `stale` reason becomes `BookStale`. A
+delta PMDE could not apply is not applied in the replay either.
+**Why.** PMDE has already decided the book is broken there. The replay
+must not trust a book PMDE did not.
+
+## D16. Violations are tracked as episodes
+
+**What.** `ViolationTracker` turns the after-every-event list of
+violations into episodes: a rung pair from first seen to gone, with its
+first and worst edge, sizes, and gross and net crossable value.
+**Why.** "How often, how long, how big, and worth taking after fees?" is
+the question. A list of every event that saw a violation answers none of
+it directly.

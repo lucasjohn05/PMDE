@@ -80,3 +80,63 @@ std::vector<Violation> find_violations(const Ladder& ladder, const FeeSchedule& 
 }
 
 }  // namespace mm
+
+namespace mm {
+
+std::vector<ViolationEpisode> ViolationTracker::update(TimeMs ts,
+                                                       const std::vector<Violation>& now) {
+    std::vector<ViolationEpisode> ended;
+    // Close what is no longer violated.
+    for (auto it = open_.begin(); it != open_.end();) {
+        const bool still = std::any_of(now.begin(), now.end(), [&](const Violation& v) {
+            return v.easy_market == it->easy_market && v.hard_market == it->hard_market;
+        });
+        if (still) {
+            ++it;
+        } else {
+            it->end = ts;
+            ended.push_back(std::move(*it));
+            it = open_.erase(it);
+        }
+    }
+    // Open or extend the rest.
+    for (const Violation& v : now) {
+        auto it = std::find_if(open_.begin(), open_.end(), [&](const ViolationEpisode& e) {
+            return e.easy_market == v.easy_market && e.hard_market == v.hard_market;
+        });
+        if (it == open_.end()) {
+            ViolationEpisode e;
+            e.easy_market = v.easy_market;
+            e.hard_market = v.hard_market;
+            e.easy_strike = v.easy_strike;
+            e.hard_strike = v.hard_strike;
+            e.start = ts;
+            e.first_edge = v.edge;
+            e.first_top_size = v.top_size;
+            e.max_crossable_net = v.crossable_net;
+            open_.push_back(std::move(e));
+            it = std::prev(open_.end());
+        }
+        it->end = ts;
+        ++it->updates;
+        it->max_edge = std::max(it->max_edge, v.edge);
+        it->max_top_size = std::max(it->max_top_size, v.top_size);
+        it->max_crossable_size = std::max(it->max_crossable_size, v.crossable_size);
+        it->max_crossable_gross = std::max(it->max_crossable_gross, v.crossable_gross);
+        it->max_crossable_net = std::max(it->max_crossable_net, v.crossable_net);
+    }
+    return ended;
+}
+
+std::vector<ViolationEpisode> ViolationTracker::finish(TimeMs ts) {
+    std::vector<ViolationEpisode> ended;
+    for (auto& e : open_) {
+        e.end = std::max(e.end, ts);
+        e.open_at_end = true;
+        ended.push_back(std::move(e));
+    }
+    open_.clear();
+    return ended;
+}
+
+}  // namespace mm

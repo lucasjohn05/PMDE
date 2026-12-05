@@ -85,3 +85,44 @@ TEST(Consistency, ReportsEveryBreachedPair) {
 
 }  // namespace
 }  // namespace mm
+
+namespace mm {
+namespace {
+
+Violation pair(const std::string& easy, const std::string& hard, Price edge, SizeCenti top) {
+    Violation v;
+    v.easy_market = easy;
+    v.hard_market = hard;
+    v.edge = edge;
+    v.top_size = top;
+    v.crossable_size = top;
+    v.crossable_net = -edge;
+    return v;
+}
+
+TEST(ViolationTracker, EpisodesStartExtendAndEnd) {
+    ViolationTracker t;
+    EXPECT_TRUE(t.update(100, {pair("A", "B", 100, 500)}).empty());
+    EXPECT_TRUE(t.update(150, {pair("A", "B", 300, 200), pair("A", "C", 100, 100)}).empty());
+    auto ended = t.update(400, {pair("A", "C", 100, 100)});
+    ASSERT_EQ(ended.size(), 1u);
+    const auto& e = ended[0];
+    EXPECT_EQ(e.hard_market, "B");
+    EXPECT_EQ(e.start, 100);
+    EXPECT_EQ(e.end, 400);
+    EXPECT_EQ(e.updates, 2);
+    EXPECT_EQ(e.first_edge, 100);
+    EXPECT_EQ(e.max_edge, 300);
+    EXPECT_EQ(e.max_top_size, 500);
+    EXPECT_EQ(e.max_crossable_net, -100);
+    EXPECT_FALSE(e.open_at_end);
+    auto rest = t.finish(500);
+    ASSERT_EQ(rest.size(), 1u);
+    EXPECT_EQ(rest[0].hard_market, "C");
+    EXPECT_TRUE(rest[0].open_at_end);
+    EXPECT_EQ(rest[0].end, 500);
+    EXPECT_EQ(t.open(), 0u);
+}
+
+}  // namespace
+}  // namespace mm
