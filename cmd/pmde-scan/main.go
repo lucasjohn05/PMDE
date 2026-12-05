@@ -2,6 +2,8 @@
 // for markets about to open in the configured series (and in newly
 // listed series), and records each one's order book from a few seconds
 // before its open_time until a minute after, under <data-dir>/opens.
+// Series listed under sessions are also recorded for their whole trading
+// day, open to close, under <data-dir>/opens/sessions.
 // It records only; it has no order-placing code.
 //
 //	KALSHI_KEY_PATH=... KALSHI_KEY_ID=... pmde-scan -config opens.yaml -data-dir data
@@ -96,6 +98,22 @@ func main() {
 		log.Printf("recording %s* series for %v after each open (series_windows)", sw.Prefix, sw.Window)
 	}
 
+	var sessions *opens.Sessions
+	if len(cfg.Sessions) > 0 {
+		sessions = &opens.Sessions{
+			REST:     &kalshi.REST{Base: *kalshiAPI, Logf: log.Printf, OnResponse: m.RESTResponse},
+			URL:      kalshiURL,
+			Header:   func() (http.Header, error) { return kalshi.SignedHeader(privKey, keyID) },
+			Series:   cfg.Sessions,
+			Poll:     cfg.MarketPoll,
+			Recorder: recorder,
+			Dir:      dir,
+			Logf:     log.Printf,
+		}
+		log.Printf("recording the whole trading session of %v (sessions), polling every %v, to %s",
+			cfg.Sessions, cfg.MarketPoll, filepath.Join(dir, "sessions"))
+	}
+
 	recorderDone := make(chan struct{})
 	go func() {
 		defer close(recorderDone)
@@ -104,6 +122,9 @@ func main() {
 	var wg sync.WaitGroup
 	wg.Go(func() { discovery.Run(ctx) })
 	wg.Go(func() { capturer.Run(ctx) })
+	if sessions != nil {
+		wg.Go(func() { sessions.Run(ctx) })
+	}
 	wg.Go(func() {
 		// New series age out of the alert's metric.
 		t := time.NewTicker(10 * time.Minute)

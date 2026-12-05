@@ -199,6 +199,21 @@ backfill_only:
   - KXTXERCOTPEAKD
   - KXVHGCB
 
+# Recorded for their whole trading session, open to close, under
+# opens/sessions/<series>/<event>.jsonl (docs/open-scanner.md, "Session
+# recordings"): the replay data for ladder-mm (mm/). Separate from the
+# open capture above, which still records the first minute.
+#
+# KXAAAGASD, the national gas ladder (confirmed from /series and
+# /markets on 2026-12-05: event KXAAAGASD-26DEC05, 17 "greater" rungs
+# 3.455-3.535, open 13:00Z, close 04:59Z). It is the only gas ladder
+# Kalshi lists: no KXAAAGASD?? state ladder has been listed since event
+# date 2026-11-14. One connection 13:00Z-05:00Z, plus one for each batch
+# of rungs Kalshi adds during the day; these are outside max_concurrent
+# (at most 8 at once), so add them to the 200-connection budget below.
+sessions:
+  - KXAAAGASD
+
 # Also record series that first appear in Kalshi's series list after
 # the scanner's first snapshot, for new_series_days after they're seen,
 # the most recent max_new_series of them.

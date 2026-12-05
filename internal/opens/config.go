@@ -57,6 +57,15 @@ type Config struct {
 	// backfill's flow window is still Window. See WindowFor.
 	SeriesWindows []SeriesWindow
 
+	// Sessions are series whose markets are recorded for their whole
+	// trading session, from open_time (or from when the scanner sees
+	// them open) to close_time, to sessions/<series>/<event>.jsonl. This
+	// is separate from the open capture and does not change it: the
+	// same markets' opens are still captured, for Window, if the series
+	// is also in Series. Session connections are not counted in
+	// MaxConcurrent. See Sessions.
+	Sessions []string
+
 	// MaxConcurrent caps captures running at once. A capture is one
 	// websocket connection covering the rungs of one event that open
 	// together; an event past the cap is skipped whole and counted.
@@ -117,6 +126,7 @@ func DefaultConfig() Config {
 type configFile struct {
 	Series           []string `yaml:"series"`
 	BackfillOnly     []string `yaml:"backfill_only"`
+	Sessions         []string `yaml:"sessions"`
 	IncludeNewSeries *bool    `yaml:"include_new_series"`
 	NewSeriesDays    *int     `yaml:"new_series_days"`
 	MaxNewSeries     *int     `yaml:"max_new_series"`
@@ -167,6 +177,7 @@ func LoadConfig(path string) (Config, error) {
 //
 //	series: [KXHIGHNY, KXHIGHCHI]
 //	backfill_only: [KXCS2MAP]
+//	sessions: [KXAAAGASD]
 //	include_new_series: true
 //	new_series_days: 14
 //	max_new_series: 100
@@ -212,6 +223,17 @@ func ParseConfig(data []byte) (Config, error) {
 		}
 		seen[s] = true
 		c.BackfillOnly = append(c.BackfillOnly, s)
+	}
+	seenSession := map[string]bool{}
+	for _, s := range f.Sessions {
+		switch {
+		case !storage.SafeComponent(s):
+			return Config{}, fmt.Errorf("sessions: %q is not a series ticker", s)
+		case seenSession[s]:
+			return Config{}, fmt.Errorf("sessions: %q is listed twice", s)
+		}
+		seenSession[s] = true
+		c.Sessions = append(c.Sessions, s)
 	}
 	if f.IncludeNewSeries != nil {
 		c.IncludeNewSeries = *f.IncludeNewSeries

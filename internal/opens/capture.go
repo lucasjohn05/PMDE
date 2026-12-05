@@ -136,16 +136,25 @@ const (
 // Recorder is the opens writer: capture book goroutines hand it
 // EventRecords with Send, and Run, its one goroutine, appends them to
 // events/<series>/<day>.jsonl, where day is the UTC day of the market's
-// open_time (so one capture never spans two files). Files are flushed
-// and fsynced every second, like the tick segments.
+// open_time (so one capture never spans two files), and, for session
+// recordings handed over with SendSession, to sessions/<series>/<event>.jsonl.
+// Files are flushed and fsynced every second, like the tick segments.
 type Recorder struct {
 	dir     string // <data-dir>/opens
-	in      chan EventRecord
+	in      chan recorderItem
 	metrics *metrics.Opens
 	logf    func(format string, args ...any)
 
 	files map[string]*recorderFile // by path
 	bad   map[string]bool          // paths whose error has been logged
+}
+
+// recorderItem is a record and the file it goes to, relative to dir:
+// the opens capture's events/<series>/<day>.jsonl, or a session's
+// sessions/<series>/<event>.jsonl.
+type recorderItem struct {
+	sub, name string // the subdirectory (eventsDir, sessionsDir) and the file's base name
+	rec       EventRecord
 }
 
 type recorderFile struct {
@@ -157,7 +166,7 @@ type recorderFile struct {
 // nil.
 func NewRecorder(dir string, m *metrics.Opens, logf func(format string, args ...any)) *Recorder {
 	return &Recorder{
-		dir: dir, in: make(chan EventRecord, RecorderQueueSize), metrics: m, logf: logf,
+		dir: dir, in: make(chan recorderItem, RecorderQueueSize), metrics: m, logf: logf,
 		files: map[string]*recorderFile{}, bad: map[string]bool{},
 	}
 }
@@ -168,14 +177,31 @@ func NewRecorder(dir string, m *metrics.Opens, logf func(format string, args ...
 // goroutine, and if it lasts, the capture's reader drops and the
 // capture records a resync. Time spent blocked is counted.
 func (r *Recorder) Send(ctx context.Context, rec EventRecord) {
+	day := time.UnixMilli(rec.OpenMs).UTC().Format("2006-01-02")
+	r.send(ctx, recorderItem{sub: eventsDir, name: day, rec: rec})
+}
+
+// SendSession is Send for a session recording (Sessions): rec goes to
+// sessions/<series>/<event>.jsonl, one file per event, so an event's
+// whole trading day is in one file whatever the UTC day of each rung's
+// open.
+func (r *Recorder) SendSession(ctx context.Context, rec EventRecord) {
+	name := rec.Event
+	if name == "" {
+		name = rec.Market
+	}
+	r.send(ctx, recorderItem{sub: sessionsDir, name: name, rec: rec})
+}
+
+func (r *Recorder) send(ctx context.Context, it recorderItem) {
 	select {
-	case r.in <- rec:
+	case r.in <- it:
 		return
 	default:
 	}
 	start := time.Now()
 	select {
-	case r.in <- rec:
+	case r.in <- it:
 	case <-ctx.Done():
 	}
 	r.metrics.WriterBlocked(time.Since(start))
@@ -188,15 +214,15 @@ func (r *Recorder) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		select {
-		case rec := <-r.in:
-			r.write(rec)
+		case it := <-r.in:
+			r.write(it)
 		case now := <-ticker.C:
 			r.flush(now)
 		case <-ctx.Done():
 			for drained := false; !drained; {
 				select {
-				case rec := <-r.in:
-					r.write(rec)
+				case it := <-r.in:
+					r.write(it)
 				default:
 					drained = true
 				}
@@ -210,13 +236,17 @@ func (r *Recorder) Run(ctx context.Context) {
 	}
 }
 
-func (r *Recorder) write(rec EventRecord) {
+func (r *Recorder) write(it recorderItem) {
+	rec := it.rec
 	if !storage.SafeComponent(rec.Series) {
 		r.check(rec.Series, errUnsafeSeries)
 		return
 	}
-	day := time.UnixMilli(rec.OpenMs).UTC().Format("2006-01-02")
-	path := filepath.Join(r.dir, eventsDir, rec.Series, day+".jsonl")
+	if !storage.SafeComponent(it.name) {
+		r.check(it.name, errUnsafeName)
+		return
+	}
+	path := filepath.Join(r.dir, it.sub, rec.Series, it.name+".jsonl")
 	f := r.files[path]
 	if f == nil {
 		a, cut, err := storage.OpenAppender(path)
@@ -263,7 +293,10 @@ type constError string
 
 func (e constError) Error() string { return string(e) }
 
-const errUnsafeSeries = constError("not recording: the series ticker is not a safe directory name")
+const (
+	errUnsafeSeries = constError("not recording: the series ticker is not a safe directory name")
+	errUnsafeName   = constError("not recording: the event ticker is not a safe file name")
+)
 
 // SkipRecord is one line of skips.jsonl: market opens scheduled but not
 // captured, as opens_skipped_total counts them, kept so a summary can

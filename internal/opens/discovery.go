@@ -24,6 +24,8 @@ const (
 	eventsMetaFile = "events.jsonl"
 	eventsDir      = "events"
 	capturesFile   = "captures.jsonl"
+	sessionsDir    = "sessions"
+	sessionsFile   = "sessions.jsonl"
 	backfillFile   = "backfill.jsonl"
 )
 

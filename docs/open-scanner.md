@@ -348,6 +348,7 @@ passes 200,000 markets is counted on what was listed (marked `+`).
 | `max_new_series` | 100 | At most this many new series (the most recent). |
 | `lead` | `5s` | Subscribe this long before `open_time`. |
 | `window` | `60s` | Record until this long after `open_time`. |
+| `sessions` | none | Series recorded for their whole trading session, open to close, to `sessions/` (see "Session recordings"). Independent of the open capture. |
 | `series_windows` | none | `{prefix, window}` entries: series whose ticker starts with `prefix` record for `window` (at least `window`, at most 2h; the longest prefix wins). Only the recording; grouping and the backfill's flow window use `window`. |
 | `screen.*` | see "The screening band" | `min_window_notional` 1000, `max_window_notional` 50000 (dollars a day), `min_top_quoter_share` 0.7, `min_spread_bps` 300. |
 | `max_concurrent` | 50 | Captures at once. One capture is one connection, covering one event's rungs. |
@@ -373,6 +374,32 @@ instant (15:00Z daily). The 51 gas events open together at 13:00Z;
 with the new-series events opening then (25 on 2026-11-13) that is 76
 captures, under the cap.
 
+## Session recordings
+
+The open capture keeps a minute (or `series_windows`) of each open.
+Series under `sessions` are also recorded for their whole trading day,
+for strategy research on the full book (ladder-mm, in `mm/`, replays
+them). It is separate code (`internal/opens/session.go`) and touches
+nothing the open capture, backfill or reports read.
+
+- **From the markets' state.** Every `market_poll`, each session series'
+  `open` markets, and its `unopened` ones opening within two polls, are
+  listed; any not already being recorded are subscribed, grouped by
+  event on one connection. A restart mid-day resumes from a fresh
+  snapshot; rungs Kalshi adds during the day get a connection of their
+  own when they are listed.
+- **Until the close.** A recording runs to the latest `close_time` of
+  its markets plus 30s (at most 24h; a market still open then is picked
+  up again by the next poll).
+- **Same records, one file per event**: `sessions/<series>/<event>.jsonl`,
+  the `events/` record shape. Holes are marked the same way, with a
+  `stale` record per market and a fresh snapshot after the reconnect.
+  `sessions.jsonl` gets one line per market when a recording ends;
+  `complete` is true only if it was subscribed before the open and
+  never resynced, so a long day with a reconnect is `false`: read the
+  `stale` records for where the holes are.
+- **Connections.** Not counted in `max_concurrent`; at most 8 at once.
+
 ## Files, under `<data-dir>/opens`
 
 | File | Written by | Contents |
@@ -383,6 +410,8 @@ captures, under the cap.
 | `events.jsonl` | scan | The events of scheduled markets: title, `mutually_exclusive`. |
 | `events/<series>/<YYYY-MM-DD>.jsonl` | scan | Captured book events; the day is the market's open day (UTC). |
 | `captures.jsonl` | scan | One line per captured market: counts, resyncs, `rungs` sharing its connection, `complete`. |
+| `sessions/<series>/<event>.jsonl` | scan | Session recordings: every book event of a `sessions` series' markets, open to close, one file per event, same record shape as `events/`. |
+| `sessions.jsonl` | scan | One line per market per session recording, as in `captures.jsonl`. |
 | `backfill.jsonl` | backfill | One row per market. Rewritten atomically each run. |
 | `triage.jsonl` | triage | Candle-only rows for the events triage sampled. |
 | `report.csv` | report | The ranked table. |
