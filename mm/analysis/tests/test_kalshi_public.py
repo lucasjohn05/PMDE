@@ -24,6 +24,20 @@ class PaginateTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in got], [1, 2, 3, 4])
         self.assertEqual(calls, [("/markets/trades", ""), ("/markets/trades", "x")])
 
+    def test_candles_empty_sides_are_none(self):
+        def get(path, params):
+            self.assertEqual(path, "/markets/candlesticks")
+            self.assertEqual(params["market_tickers"], "A,B")
+            side = lambda v: {"close_dollars": v}  # noqa: E731
+            return {"markets": [{"market_ticker": "A", "candlesticks": [
+                {"end_period_ts": 120, "yes_bid": side("0.4400"), "yes_ask": side("0.4800")},
+                {"end_period_ts": 60, "yes_bid": side("0.0000"), "yes_ask": side("1.0000")},
+            ]}]}
+
+        got = kalshi_public.candles(["A", "B"], 0, 600, get=get)
+        self.assertEqual(got["A"], [(60, None, None), (120, 4400, 4800)])
+        self.assertEqual(got["B"], [])
+
     def test_event_series(self):
         responses = {
             "/events/E": {"event": {"event_ticker": "E", "series_ticker": "S"}},

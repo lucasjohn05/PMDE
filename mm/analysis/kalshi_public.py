@@ -69,6 +69,36 @@ def event_series(event_ticker, get=_get):
     return series, get(f"/series/{series}", {})
 
 
+def _bps(side):
+    v = (side or {}).get("close_dollars")
+    return None if v is None else round(float(v) * 10000)
+
+
+def candles(tickers, start_ts, end_ts, get=_get):
+    """1-minute candles of up to 100 markets: {ticker: [(end_ts, bid, ask)]}.
+
+    bid and ask are the Yes bid and ask at the close of the minute, in bps;
+    None for an empty side (Kalshi reports a missing bid as 0 and a missing
+    ask as 1.00). Kalshi sends a candle only for some minutes.
+    """
+    out = {t: [] for t in tickers}
+    for i in range(0, len(tickers), 100):
+        part = tickers[i : i + 100]
+        page = get(
+            "/markets/candlesticks",
+            {"market_tickers": ",".join(part), "start_ts": start_ts, "end_ts": end_ts,
+             "period_interval": 1},
+        )
+        for m in page.get("markets") or []:
+            rows = []
+            for c in m.get("candlesticks") or []:
+                bid, ask = _bps(c.get("yes_bid")), _bps(c.get("yes_ask"))
+                rows.append((c["end_period_ts"], bid if bid else None,
+                             ask if ask is not None and ask < 10000 else None))
+            out[m["market_ticker"]] = sorted(rows)
+    return out
+
+
 def market_trades(ticker, get=_get, spacing_s=_SPACING_S):
     """Every trade of one market, oldest first.
 
