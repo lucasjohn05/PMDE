@@ -82,3 +82,28 @@ In a 60 s local smoke recording, `recv_ms` ran about 2.7 s behind `ts_ms`.
 clock) are matched against `ts_ms` (also Kalshi's clock). Records without
 `ts_ms` (snapshots, stale markers) take the last `ts_ms` seen on that
 connection.
+
+### Q9. Order endpoints and fields are unconfirmed by a live response
+
+`io/kalshi_rest` sends orders to `POST /portfolio/events/orders` with
+`{ticker, client_order_id, side: bid|ask, count: "5.00", price: "0.4100",
+time_in_force: good_till_canceled, post_only: true}` and cancels with
+`DELETE /portfolio/events/orders/{order_id}?market_ticker=`. All of it
+comes from docs.kalshi.com (the legacy `/portfolio/orders` writes return
+410). No order has been sent: there are no demo keys (Q6), and no live
+order is sent without your approval.
+**Assumptions.** `fill_count`, `remaining_count` and `reduced_by` may come
+back as fixed-point strings or as numbers, and both are accepted. A 201
+means accepted, not necessarily resting. `post_only` is sent as true (Q4).
+**To settle.** One demo order and cancel, or the first live order, read
+together with the `user_orders` and `fill` websocket messages it produces.
+
+### Q10. Which production host
+
+PMDE has always used `api.elections.kalshi.com/trade-api/v2`, which works
+for public and signed requests (PMDE's websocket auth). The docs now list
+`external-api.kalshi.com/trade-api/v2`.
+**Assumption.** Keep `api.elections.kalshi.com`, the host that is proven
+to work. `kalshi_check` read the 26DEC05 markets from it on 2026-12-05.
+**To settle.** Ask Kalshi support whether the elections host is being
+retired.

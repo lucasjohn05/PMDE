@@ -2,9 +2,13 @@
 # formats and PMDE's files into core events.
 add_library(mm_io STATIC
     config.cpp
+    http.cpp
+    kalshi_auth.cpp
+    kalshi_rest.cpp
     replay_reader.cpp
     rfc3339.cpp
 )
 target_include_directories(mm_io PUBLIC ${PROJECT_SOURCE_DIR})
-target_link_libraries(mm_io PUBLIC mm_core nlohmann_json::nlohmann_json)
+target_link_libraries(mm_io PUBLIC mm_core nlohmann_json::nlohmann_json CURL::libcurl
+                                   OpenSSL::Crypto)
 mm_strict(mm_io)

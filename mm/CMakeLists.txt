@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.25)
 project(ladder_mm LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -43,7 +43,8 @@ set(USE_ZLIB OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(ixwebsocket
     GIT_REPOSITORY https://github.com/machinezone/IXWebSocket.git
     GIT_TAG v11.4.5
-    GIT_SHALLOW TRUE)
+    GIT_SHALLOW TRUE
+    SYSTEM)  # its headers are not held to our warning flags
 FetchContent_MakeAvailable(ixwebsocket)
 
 # --- our code ----------------------------------------------------------------

@@ -290,3 +290,37 @@ hundred lines of arithmetic.
 - **Unsettled positions** at the end are marked to the last trusted mid.
   With no mid they are marked at the worst case, as `core/inventory` does,
   and the report labels which was used.
+
+## D27. Order permission is part of the REST client's type, not a flag
+
+**What.** `KalshiRest` is constructed with `OrderPermission::kReadOnly` or
+`kAllowOrders`. On a read-only client, `create_order` and `cancel_order`
+throw before building a request, and a test checks that the mock server
+sees nothing. `kalshi_check` is always read-only. Only `mm_live`, with
+`--dry-run` off, builds a client that can send orders.
+**Why.** "Never place a live order" should hold even if a caller forgets a
+dry-run check. A read-only client cannot send an order by mistake.
+**Rejected.** A global dry-run flag checked inside the send path: it is
+easy to bypass, and harder to test.
+
+## D28. REST: blocking libcurl, one handle per thread, tested against a local server
+
+**What.** `io/http` wraps one libcurl easy handle, which reuses the
+connection. `KalshiRest` is synchronous. Tests run it against a mock
+Kalshi (`tests/mock_kalshi.h`, IXWebSocket's HTTP server: no new
+dependency). The mock checks paths, query strings, bodies and, with the
+test key's public half, every signature. The signature is verified with an
+independent code path that requires a 32-byte salt.
+**Why.** The live trader sends at most a few dozen requests a minute, so
+an async client would add complexity for nothing. The mock tests exactly
+what Kalshi would check, without keys or network.
+**Rejected.** Recorded HTTP fixtures (they cannot check a randomized
+signature) and Kalshi's demo (no keys, Q6).
+
+## D29. Strikes from the API are parsed from JSON text, not as doubles
+
+**What.** `floor_strike` is a JSON number. ladder-mm takes nlohmann's
+shortest round-trip text for it ("3.455") and parses that exactly into
+`StrikeE4`.
+**Why.** It is the same exact decimal path the recordings use, so a
+strike can never be off by one in the last place.

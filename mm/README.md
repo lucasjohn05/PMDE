@@ -69,6 +69,17 @@ drawdown, and inventory over time. Without `--params`, `mm_replay` prints
 the ladder inconsistency report only. The event log format is in
 `docs/event-log.md`.
 
+## Checking Kalshi access (read-only)
+
+```
+export KALSHI_KEY_ID=...            # never committed, never logged
+export KALSHI_KEY_PATH=/path/to/kalshi.pem
+build/app/kalshi_check --event KXAAAGASD-26DEC05
+```
+
+This prints the event's markets, your balance and your open positions. Its
+REST client is read-only by construction and cannot send an order.
+
 ## Build and test
 
 Linux (Ubuntu 24.04, as CI):

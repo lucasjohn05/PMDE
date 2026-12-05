@@ -110,6 +110,14 @@ almost all on the 6 rungs nearest the settled value (3.4900-3.5150).
 Trades run all session, heaviest at 13:00-15:00Z (just after the open) and
 03:00-05:00Z (the last two hours).
 
+## Market list (`GET /markets?event_ticker=`)
+
+`io/kalshi_rest` reads each rung's `ticker`, `strike_type`, `floor_strike`
+(a JSON number, e.g. `3.455`), `status`, `result`, `open_time` and
+`close_time`. A trading market's `status` reads `active` in responses,
+although the list filter for it is `status=open`. Checked live with
+`kalshi_check --event KXAAAGASD-26DEC05` on 2026-12-05.
+
 ## Trades (`GET /markets/trades`)
 
 ```json
