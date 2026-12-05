@@ -9,4 +9,8 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
     build-essential clang libclang-rt-18-dev clang-format cmake ninja-build git ca-certificates \
-    libcurl4-openssl-dev libssl-dev python3
+    libcurl4-openssl-dev libssl-dev python3 g++-14
+# g++-14: clang uses the newest libstdc++ it finds, and the GitHub runner
+# has GCC 14. Without it here the local image builds against libstdc++ 13,
+# whose headers include more of each other, so a missing #include passes
+# locally and fails in CI.
