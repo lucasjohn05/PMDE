@@ -124,6 +124,13 @@ func ReadJSONL[T any](path string) ([]T, error) {
 	return readLines[T](path)
 }
 
+// ScanJSONL calls fn with each record of a JSON Lines file of T, in file
+// order, without holding the file: for readers that keep only some
+// records. Its rules are ReadJSONL's; an error from fn stops the scan.
+func ScanJSONL[T any](path string, fn func(T) error) error {
+	return scanLines(path, fn)
+}
+
 // WriteJSONL replaces path with recs, one per line. It writes a
 // temporary file next to path, fsyncs it and renames it over path, so a
 // reader (or a crash) sees the old file or the new one, never half.

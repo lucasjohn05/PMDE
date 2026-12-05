@@ -74,61 +74,96 @@ type placement struct {
 	delayMs      int64
 }
 
+// quoteEvent is the part of an EventRecord that placements reads. The
+// weekly report loads a week of every captured series (millions of
+// records for the busiest), so it keeps only this, and only for the
+// records that matter: a size added, or a hole.
+type quoteEvent struct {
+	market string
+	seq    int64
+	openMs int64
+	ms     int64 // the venue's time, or the receive time without one
+	price  int   // the yes price the size was added at, bps
+	size   int64
+	no     bool // added on the no side
+	hole   bool // a stale marker other than the pre-open "unsynced"
+}
+
+// quoteEventOf reduces r to what placements reads; ok is false for a
+// record placements would skip.
+func quoteEventOf(r EventRecord) (e quoteEvent, ok bool) {
+	e = quoteEvent{market: r.Market, seq: r.Seq, openMs: r.OpenMs}
+	if r.Stale != "" && r.Stale != "unsynced" {
+		e.hole = true
+		return e, true
+	}
+	if r.Type != "delta" || r.Price == nil || r.Delta == nil || *r.Delta <= 0 {
+		return e, false
+	}
+	e.ms = r.TsMs
+	if e.ms == 0 {
+		e.ms = r.RecvMs
+	}
+	e.price, e.size, e.no = *r.Price, *r.Delta, r.Side == "no"
+	if e.no {
+		e.price = 10000 - *r.Price
+	}
+	return e, true
+}
+
+func quoteEvents(recs []EventRecord) []quoteEvent {
+	var out []quoteEvent
+	for _, r := range recs {
+		if e, ok := quoteEventOf(r); ok {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // placements finds a market's two-sided placements in its book events
 // (seq order): a size added at a yes price and one added at a no price
 // within pairWindowMs, the bid below the ask. A record with a hole (a
 // stale marker other than the pre-open "unsynced") ends the market: a
 // book with a missing delta is not read past it.
-func placements(events []EventRecord, rule QuoteRule) []placement {
+func placements(events []quoteEvent, rule QuoteRule) []placement {
 	type add struct {
 		ms    int64
 		price int // the yes bid or the yes ask, bps
 		size  int64
 	}
 	var out []placement
-	pending := map[string][]add{} // side -> unpaired adds, oldest first
+	pending := map[bool][]add{} // no side? -> unpaired adds, oldest first
 	for _, r := range events {
-		if r.Stale != "" && r.Stale != "unsynced" {
+		if r.hole {
 			break
 		}
-		if r.Type != "delta" || r.Price == nil || r.Delta == nil || *r.Delta <= 0 {
-			continue
-		}
-		ms := r.TsMs
-		if ms == 0 {
-			ms = r.RecvMs
-		}
-		a := add{ms: ms, price: *r.Price, size: *r.Delta}
-		if r.Side == "no" {
-			a.price = 10000 - *r.Price
-		}
-		other := "no"
-		if r.Side == "no" {
-			other = "yes"
-		}
+		ms := r.ms
+		a := add{ms: ms, price: r.price, size: r.size}
+		other := !r.no
 		// Drop what has aged out, then pair with the newest opposite add.
-		for _, s := range []string{"yes", "no"} {
+		for _, s := range []bool{false, true} {
 			pending[s] = slices.DeleteFunc(pending[s], func(p add) bool { return ms-p.ms > pairWindowMs })
 		}
 		paired := false
 		if opp := pending[other]; len(opp) > 0 {
 			p := opp[len(opp)-1]
 			bid, ask := a, p
-			if r.Side == "no" {
+			if r.no {
 				bid, ask = p, a
 			}
 			if bid.price < ask.price {
 				pending[other] = opp[:len(opp)-1]
 				paired = true
 				pl := placement{bidSz: bid.size, askSz: ask.size, spread: ask.price - bid.price,
-					market: r.Market, day: utcDay(r.OpenMs), delayMs: max(bid.ms, ask.ms) - r.OpenMs}
+					market: r.market, day: utcDay(r.openMs), delayMs: max(bid.ms, ask.ms) - r.openMs}
 				if rule.MeetsSpread(bid.price, ask.price) && bid.size >= rule.MinSizeCenti && ask.size >= rule.MinSizeCenti {
 					out = append(out, pl)
 				}
 			}
 		}
 		if !paired {
-			pending[r.Side] = append(pending[r.Side], a)
+			pending[r.no] = append(pending[r.no], a)
 		}
 	}
 	return out
@@ -204,20 +239,30 @@ func LoadQuoters(dir string, from, to time.Time, rule QuoteRule) (map[string]Quo
 		if err != nil {
 			return nil, err
 		}
-		byMarket := map[string][]EventRecord{}
+		byMarket := map[string][]quoteEvent{} // every market in the period, even with no events kept
 		for _, name := range files {
 			day := strings.TrimSuffix(name, ".jsonl")
 			if day < lo || day > hi {
 				continue
 			}
-			recs, err := storage.ReadJSONL[EventRecord](filepath.Join(dir, eventsDir, sd.Name(), name))
+			err := storage.ScanJSONL(filepath.Join(dir, eventsDir, sd.Name(), name), func(r EventRecord) error {
+				if r.OpenMs < from.UnixMilli() || r.OpenMs > to.UnixMilli() {
+					return nil
+				}
+				evs, seen := byMarket[r.Market]
+				if !seen {
+					byMarket[r.Market] = nil
+				}
+				if e, ok := quoteEventOf(r); ok {
+					if seen && len(evs) > 0 {
+						e.market = evs[0].market // one copy of the name per market
+					}
+					byMarket[r.Market] = append(evs, e)
+				}
+				return nil
+			})
 			if err != nil {
 				return nil, err
-			}
-			for _, r := range recs {
-				if r.OpenMs >= from.UnixMilli() && r.OpenMs <= to.UnixMilli() {
-					byMarket[r.Market] = append(byMarket[r.Market], r)
-				}
 			}
 		}
 		if len(byMarket) == 0 {
@@ -225,7 +270,7 @@ func LoadQuoters(dir string, from, to time.Time, rule QuoteRule) (map[string]Quo
 		}
 		var ps []placement
 		for _, recs := range byMarket {
-			slices.SortStableFunc(recs, func(a, b EventRecord) int { return cmp.Compare(a.Seq, b.Seq) })
+			slices.SortStableFunc(recs, func(a, b quoteEvent) int { return cmp.Compare(a.seq, b.seq) })
 			ps = append(ps, placements(recs, rule)...)
 		}
 		out[sd.Name()] = clusterQuoters(ps, len(byMarket))

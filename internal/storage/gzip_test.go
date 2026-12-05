@@ -2,6 +2,7 @@ package storage
 
 import (
 	"compress/gzip"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,5 +81,28 @@ func TestListSegments(t *testing.T) {
 	}
 	if got, err := ListSegments(filepath.Join(dir, "none"), ".jsonl"); err != nil || got != nil {
 		t.Fatalf("missing dir: %q, %v", got, err)
+	}
+}
+
+// TestScanJSONL: records arrive in order from a compressed file, a torn
+// final line is skipped, and an error from fn stops the scan.
+func TestScanJSONL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.jsonl")
+	writeGz(t, path+GzExt, "{\"n\":1}\n\n{\"n\":2}\n{\"n\":3}\n{\"n\":")
+	var got []int
+	if err := ScanJSONL(path, func(r jsonlRec) error { got = append(got, r.N); return nil }); err != nil || !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("scan = %v, %v", got, err)
+	}
+	stop := errors.New("stop")
+	got = nil
+	err := ScanJSONL(path, func(r jsonlRec) error {
+		got = append(got, r.N)
+		if r.N == 2 {
+			return stop
+		}
+		return nil
+	})
+	if err != stop || !slices.Equal(got, []int{1, 2}) {
+		t.Fatalf("stopped scan = %v, %v", got, err)
 	}
 }

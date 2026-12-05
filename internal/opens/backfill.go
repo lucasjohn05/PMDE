@@ -599,13 +599,14 @@ func (b *Backfill) events(series string, m kalshi.Market) ([]EventRecord, error)
 	path := filepath.Join(b.Dir, eventsDir, series, m.Open.UTC().Format("2006-01-02")+".jsonl")
 	byMarket, ok := b.files[path]
 	if !ok {
-		recs, err := storage.ReadJSONL[EventRecord](path)
+		// Streamed into the map: a busy series' day is hundreds of MB.
+		byMarket = map[string][]EventRecord{}
+		err := storage.ScanJSONL(path, func(r EventRecord) error {
+			byMarket[r.Market] = append(byMarket[r.Market], r)
+			return nil
+		})
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("opens: %w", err)
-		}
-		byMarket = map[string][]EventRecord{}
-		for _, r := range recs {
-			byMarket[r.Market] = append(byMarket[r.Market], r)
 		}
 		// One day's file at a time is enough: candidates are sorted by
 		// series and open time.

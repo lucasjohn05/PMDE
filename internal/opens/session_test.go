@@ -170,7 +170,8 @@ func TestSessionsRecordOpenToClose(t *testing.T) {
 	if c.Market != ticker || c.Events != 2 || c.Resyncs != 0 || c.Complete {
 		t.Errorf("session record %+v, want 2 events, no resyncs, and incomplete (started after the open)", c)
 	}
-	if end := time.UnixMilli(c.EndMs); end.Before(closeAt) {
+	// EndMs is whole ms; closeAt has ns: compare at the record's precision.
+	if end := time.UnixMilli(c.EndMs); end.Before(closeAt.Truncate(time.Millisecond)) {
 		t.Errorf("recording ended at %v, before the close %v", end, closeAt)
 	}
 }

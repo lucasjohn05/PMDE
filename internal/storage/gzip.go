@@ -14,47 +14,47 @@ import (
 // x.jsonl.gz (see CompressOld).
 const GzExt = ".gz"
 
-// readData returns a file's bytes, decompressed if it is gzip. A path
-// ending in .gz is read through gzip. Any other path is read as is, or,
-// if it doesn't exist, from path+".gz": old segments are compressed in
-// place, and every reader asks for the .jsonl name. If both exist (a
+// openData opens a file for reading, decompressing it if it is gzip. A
+// path ending in .gz is read through gzip. Any other path is opened as
+// is, or, if it doesn't exist, as path+".gz": old segments are compressed
+// in place, and every reader asks for the .jsonl name. If both exist (a
 // compression in progress), the plain file wins. A missing file is
 // reported as the error for the path asked for (os.IsNotExist holds).
-func readData(path string) ([]byte, error) {
+//
+// Reading a gzip stream to its end checks its CRC and length, so a
+// truncated or corrupt file fails the read, never ends it early.
+func openData(path string) (io.Reader, func() error, error) {
 	if strings.HasSuffix(path, GzExt) {
-		return readGzip(path)
+		return openGzip(path)
 	}
-	data, err := os.ReadFile(path)
-	if err == nil || !errors.Is(err, fs.ErrNotExist) {
-		return data, err
+	f, err := os.Open(path)
+	if err == nil {
+		return f, f.Close, nil
 	}
-	gz, gerr := readGzip(path + GzExt)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, err
+	}
+	r, closeFn, gerr := openGzip(path + GzExt)
 	if gerr == nil {
-		return gz, nil
+		return r, closeFn, nil
 	}
 	if errors.Is(gerr, fs.ErrNotExist) {
-		return nil, err
+		return nil, nil, err
 	}
-	return nil, gerr
+	return nil, nil, gerr
 }
 
-// readGzip decompresses a whole gzip file. Reading to the end checks the
-// stream's CRC and length, so a truncated or corrupt file is an error.
-func readGzip(path string) ([]byte, error) {
+func openGzip(path string) (io.Reader, func() error, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer f.Close()
 	zr, err := gzip.NewReader(f)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		f.Close()
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	data, err := io.ReadAll(zr)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return data, nil
+	return zr, f.Close, nil
 }
 
 // SegmentName is a directory entry's name with any .gz suffix removed, so

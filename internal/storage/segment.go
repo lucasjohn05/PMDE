@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 )
 
 // segment is one append-only JSON Lines file: one record kind for one
@@ -132,31 +131,52 @@ func ReadBars(path string) ([]BarRecord, error) {
 	return readLines[BarRecord](path)
 }
 
-// readLines decodes a JSON Lines file. A final line that doesn't parse is
-// skipped: it's a record a crash cut short (the writer trims these when it
-// reopens the file, but a reader may get there first). A bad line
-// anywhere else is corruption and an error.
-//
-// A segment compressed in place is read from path+".gz" (readData).
+// readLines decodes a JSON Lines file (see scanLines).
 func readLines[T any](path string) ([]T, error) {
-	data, err := readData(path)
-	if err != nil {
-		return nil, err
-	}
-	lines := strings.Split(string(data), "\n")
 	var out []T
-	for i, line := range lines {
-		if line == "" {
-			continue
-		}
-		var rec T
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			if i == len(lines)-1 {
-				break // torn final line, no trailing newline
-			}
-			return nil, fmt.Errorf("%s: line %d: %w", path, i+1, err)
-		}
+	err := scanLines(path, func(rec T) error {
 		out = append(out, rec)
+		return nil
+	})
+	return out, err
+}
+
+// scanLines decodes a JSON Lines file one line at a time, calling fn with
+// each record in order, so a caller that keeps only some of them never
+// holds the whole file: a day of a busy series is hundreds of MB. A final
+// line that doesn't parse is skipped: it's a record a crash cut short
+// (the writer trims these when it reopens the file, but a reader may get
+// there first). A bad line anywhere else is corruption and an error. An
+// error from fn stops the scan and is returned.
+//
+// A segment compressed in place is read from path+".gz" (openData).
+func scanLines[T any](path string, fn func(T) error) error {
+	r, closeFn, err := openData(path)
+	if err != nil {
+		return err
 	}
-	return out, nil
+	defer closeFn()
+	br := bufio.NewReaderSize(r, 64<<10)
+	for n := 1; ; n++ {
+		line, rerr := br.ReadBytes('\n')
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return fmt.Errorf("%s: %w", path, rerr)
+		}
+		complete := len(line) > 0 && line[len(line)-1] == '\n'
+		if body := bytes.TrimSuffix(line, []byte("\n")); len(body) > 0 {
+			var rec T
+			if err := json.Unmarshal(body, &rec); err != nil {
+				if !complete {
+					return nil // torn final line, no trailing newline
+				}
+				return fmt.Errorf("%s: line %d: %w", path, n, err)
+			}
+			if err := fn(rec); err != nil {
+				return err
+			}
+		}
+		if rerr != nil {
+			return nil // io.EOF
+		}
+	}
 }

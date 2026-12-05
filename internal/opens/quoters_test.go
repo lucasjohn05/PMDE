@@ -29,13 +29,13 @@ func TestPlacements(t *testing.T) {
 		add("M", open, open+3000, 7, "yes", 3000, 5), // 5 contracts: under the rule's size
 		add("M", open, open+3001, 8, "no", 6800, 5),
 	}
-	ps := placements(evs, DefaultQuoteRule())
+	ps := placements(quoteEvents(evs), DefaultQuoteRule())
 	if len(ps) != 1 || ps[0].bidSz != 20000 || ps[0].askSz != 20000 || ps[0].spread != 400 || ps[0].delayMs != 120 {
 		t.Fatalf("placements %+v", ps)
 	}
 	// a hole ends the market
 	hole := append([]EventRecord{{Market: "M", Type: "stale", Stale: "seq_gap", Seq: 0}}, evs...)
-	if ps := placements(hole, DefaultQuoteRule()); len(ps) != 0 {
+	if ps := placements(quoteEvents(hole), DefaultQuoteRule()); len(ps) != 0 {
 		t.Errorf("read past a hole: %+v", ps)
 	}
 }
