@@ -53,7 +53,9 @@ quote on.
 ```
 scp 'root@<droplet>:/opt/gas/state/days/*.json' DAYS/
 scp 'root@<droplet>:/var/lib/docker/volumes/pmde_data/_data/opens/events/KXAAAGASD/*.jsonl' OPENS/
-python -m analysis.edge_check --days DAYS --opens OPENS --cache CACHE     --history ../gas/data/scored_rungs.csv --model ../gas/paper/model.json     --out docs/edge-check.md
+python -m analysis.edge_check --days DAYS --opens OPENS --cache CACHE \
+    --history ../gas/data/scored_rungs.csv --model ../gas/paper/model.json \
+    --out docs/edge-check.md
 ```
 
 The script writes every section but this one and the one above it.
