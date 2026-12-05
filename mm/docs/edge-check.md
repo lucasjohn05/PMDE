@@ -139,6 +139,36 @@ score from 0.0809 (the mid) to 0.0784, and w = 0.2 to 0.0785, but on 18
 days that is inside the noise. Rerun when the trial reaches 30 days
 (the weekly report does, from 2026-12-07).
 
+## One-sided opens (by hand, 2026-12-05)
+
+Full tables: docs/one-sided-opens.md (`python -m analysis.one_sided`).
+
+- **It is the usual case.** 60 s after the open, only 31% of the 306
+  settled rungs had a two-sided book (26% in the fitted range). 56% had
+  only an ask, mostly at 2c on strikes above yesterday's price. 12% had
+  only a bid, 1% nothing.
+- **Most never become two-sided.** 137 of the 210 one-sided rungs had no
+  two-sided minute in the next 24 h, and the model agreed with them: the
+  121 ask-only ones all settled No (model 0.4c on average), and the 14
+  bid-only ones all settled Yes (model 94c).
+- **When a market forms, it is quick and it is usually 1c-2c.** A median of
+  18 min after the open (bid-only rungs 3 min, ask-only 18 min, the
+  longest 4.6 h). On most far rungs the "mid" that forms is a 1c bid under
+  the 2c ask.
+- **The model has no edge in the window. The market that forms later
+  beats it.** On the 73 rungs where a two-sided mid formed, the model
+  scores 0.0784 and the later mid 0.0589: +0.0195 [+0.0042, +0.0471]
+  against the model. In the fitted range it is +0.0250 [+0.0042, +0.0616]
+  (54 rungs). The later mid has more information (it forms minutes to hours
+  later), but that is the point: a quote at the model's fair in that window
+  would have been filled by people who knew more. The misses are large.
+  On 11-16 the model had 32c-47c on three rungs that had only a bid and
+  then made 92c-99c (all paid Yes). On 11-21, 11-23, 11-26 and 11-30 it had
+  17c-22c on rungs whose market formed at 1.5c-6.5c (all paid No).
+- **No change to quoting** (as asked). With w = 0 (D46), ladder-mm already
+  does not quote a rung until it has a two-sided mid, so it does not
+  quote in this window at all.
+
 ## Reproduce
 
 ```
@@ -165,7 +195,19 @@ for k in old lags asym; do
 done
 ```
 
-The script writes every section but this one and the two by-hand sections
+Every week, on the droplet: `deploy/edge-check-weekly.sh` (root's crontab,
+Mondays 11:00 UTC) runs the live part with `--target-days 30` into PMDE's
+`opens/weekly/edge-check.md`. The open scanner's weekly summary (12:00 UTC)
+includes it. An event's results are cached only once all its markets
+have settled.
+
+One-sided opens (same DAYS, OPENS and CACHE; fetches 24 h of candles per event once):
+
+```
+python -m analysis.one_sided --days DAYS --opens OPENS --cache CACHE --out docs/one-sided-opens.md
+```
+
+The script writes every section but this one and the by-hand sections
 above.
 
 ## Live predictions (written before the open by the paper trader)

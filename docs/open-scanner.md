@@ -181,6 +181,13 @@ when it runs, to `opens/weekly/<YYYY-MM-DD>.md` and
   resyncs (from `captures.jsonl`), skipped opens by reason (from
   `skips.jsonl`, which the scanner writes alongside
   `opens_skipped_total`), disk free and the data directory's size.
+- **Gas model edge check (ladder-mm)**: `opens/weekly/edge-check.md` as
+  written by ladder-mm's weekly job (`mm/deploy/edge-check-weekly.sh`,
+  root's crontab, Mondays 11:00 UTC), included as it is with its headings
+  nested, and flagged stale if over 8 days old. pmde computes none of it:
+  it is the gas model against the market's opening mid on every live
+  day so far, the best mid-anchored weight w, and the trial's progress to
+  30 live days (mm/docs/edge-check.md).
 
 **Delivery.** There is no route from the droplet to an inbox with what
 is installed: no mail transfer agent or client (no `sendmail`,

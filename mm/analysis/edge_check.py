@@ -140,13 +140,16 @@ def read_capture(opens_dir, open_ts, event):
     return out
 
 
-def cached(path, fetch):
+def cached(path, fetch, final=lambda data: True):
+    """fetch()'s data, kept at path once final(data) says it will not
+    change (an event's results once every market has settled)."""
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
     data = fetch()
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f)
+    if final(data):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
     return data
 
 
@@ -156,6 +159,7 @@ def fetch_results(cache_dir, event):
         os.path.join(cache_dir, f"{event}.markets.json"),
         lambda: [{"ticker": m["ticker"], "result": m.get("result", ""),
                   "status": m.get("status", "")} for m in kalshi_public.event_markets(event)],
+        final=lambda ms: bool(ms) and all(m["result"] in ("yes", "no") for m in ms),
     )
     return {m["ticker"]: m["result"] for m in markets if m["result"] in ("yes", "no")}
 
@@ -400,7 +404,7 @@ WEIGHT_INTRO = [
 ]
 
 
-def report(live, live_notes, mono, history=None, hist_range=None):
+def report(live, live_notes, mono, history=None, hist_range=None, target_days=None):
     days = sorted({r["day"] for r in live})
     src = {s: sum(1 for r in live if r["source"] == s) for s in ("capture", "candles")}
     head = compare(live) if live else None
@@ -425,6 +429,10 @@ def report(live, live_notes, mono, history=None, hist_range=None):
         ]
     else:
         lines += ["No day had both a prediction before the open and an opening quote.", ""]
+    if target_days:
+        n = len(days)
+        lines += [f"Trial: {n} of {target_days} live days"
+                  + (" (target reached)." if n >= target_days else f", {target_days - n} to go."), ""]
     lines += [
         "## Live predictions (written before the open by the paper trader)",
         "",
@@ -467,6 +475,7 @@ def main(argv=None):
     ap.add_argument("--cache", required=True, help="where fetched results and candles are kept")
     ap.add_argument("--history", help="gas data/scored_rungs.csv")
     ap.add_argument("--model", help="gas paper/model.json (for the fitted range of --history)")
+    ap.add_argument("--target-days", type=int, help="the trial's planned number of live days, to report progress")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     os.makedirs(a.cache, exist_ok=True)
@@ -477,7 +486,7 @@ def main(argv=None):
         if not a.model:
             ap.error("--history needs --model")
         history, hist_range = history_rows(a.history, a.model)
-    text = report(live, notes + more, monotonicity(preds), history, hist_range)
+    text = report(live, notes + more, monotonicity(preds), history, hist_range, a.target_days)
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print(text.split("## Live")[0], file=sys.stderr)

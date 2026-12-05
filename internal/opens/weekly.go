@@ -41,7 +41,21 @@ type Weekly struct {
 	DataBytes, OpensBytes int64 // under the data directory, and its opens/
 	DiskFree, DiskTotal   uint64
 	HasDisk               bool
+
+	// EdgeCheck is ladder-mm's edge check of the gas model, as its weekly
+	// job last wrote it (EdgeCheckFile), and when; empty if never.
+	EdgeCheck     string
+	EdgeCheckTime time.Time
 }
+
+// EdgeCheckFile, under the weekly directory, is where ladder-mm's weekly
+// edge check job (mm/deploy/edge-check-weekly.sh) writes its report. The
+// summary includes it as it is: pmde does not compute it.
+const EdgeCheckFile = "edge-check.md"
+
+// edgeCheckStale is how old the edge check can be before the summary says
+// its job did not run this week.
+const edgeCheckStale = 8 * 24 * time.Hour
 
 // LoadWeekly gathers a Weekly from the opens directory dir (under the
 // data directory dataDir) for the week ending at now.
@@ -138,7 +152,33 @@ func LoadWeekly(dataDir, dir string, now time.Time, opts Options) (Weekly, error
 	}
 	w.DataBytes, w.OpensBytes = dirSize(dataDir), dirSize(dir)
 	w.DiskFree, w.DiskTotal, w.HasDisk = diskSpace(dataDir)
+	ec := filepath.Join(dir, weeklyDir, EdgeCheckFile)
+	if b, err := os.ReadFile(ec); err == nil {
+		w.EdgeCheck = string(b)
+		if st, err := os.Stat(ec); err == nil {
+			w.EdgeCheckTime = st.ModTime()
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return w, fmt.Errorf("opens: %w", err)
+	}
 	return w, nil
+}
+
+// nestHeadings moves every markdown heading of s down by n levels, so a
+// report can be included under a heading of its own. Lines in fenced code
+// blocks are left alone.
+func nestHeadings(s string, n int) string {
+	lines := strings.Split(s, "\n")
+	fenced := false
+	for i, l := range lines {
+		if strings.HasPrefix(l, "```") {
+			fenced = !fenced
+		}
+		if !fenced && strings.HasPrefix(l, "#") {
+			lines[i] = strings.Repeat("#", n) + l
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func readOptional[T any](path string) ([]T, error) {
@@ -319,6 +359,17 @@ func WriteWeekly(out io.Writer, w Weekly) error {
 	}
 	p("| Data directory | %.1f MB, of which opens/ %.1f MB |\n", float64(w.DataBytes)/1e6, float64(w.OpensBytes)/1e6)
 	p("\nSkips are counted from opens/skips.jsonl, captures and resyncs from captures.jsonl, by open time.\n")
+
+	p("\n## Gas model edge check (ladder-mm)\n\n")
+	if w.EdgeCheck == "" {
+		p("Not run yet: no %s in opens/%s/.\n", EdgeCheckFile, weeklyDir)
+	} else {
+		p("Written %s by mm/deploy/edge-check-weekly.sh.", w.EdgeCheckTime.UTC().Format("2006-01-02 15:04 UTC"))
+		if age := w.Now.Sub(w.EdgeCheckTime); age > edgeCheckStale {
+			p(" **Stale: %.0f days old; the weekly job did not run.**", age.Hours()/24)
+		}
+		p(" Its headings are nested under this one.\n\n%s", nestHeadings(w.EdgeCheck, 2))
+	}
 	_, err := io.WriteString(out, b.String())
 	return err
 }

@@ -1,6 +1,7 @@
 package opens
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -95,5 +96,50 @@ func TestWeekly(t *testing.T) {
 	WriteWeekly(&b, wk)
 	if !strings.Contains(b.String(), "| TEST-BAD-MAKER (delivery test) |") {
 		t.Errorf("candidate not listed:\n%s", b.String())
+	}
+}
+
+func TestWeeklyIncludesTheEdgeCheck(t *testing.T) {
+	data := t.TempDir()
+	dir := filepath.Join(data, "opens")
+	summary := func(now time.Time) string {
+		t.Helper()
+		wk, err := LoadWeekly(data, dir, now, Options{Seed: 1, Resamples: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		if err := WriteWeekly(&b, wk); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	if out := summary(bmNow); !strings.Contains(out, "## Gas model edge check (ladder-mm)\n\nNot run yet") {
+		t.Errorf("no edge check file: want a note, got\n%s", out)
+	}
+
+	report := "# Edge check\n\n## Answer\n\nmodel 0.1\n\n```\n# a shell comment\n```\n"
+	path := filepath.Join(dir, weeklyDir, EdgeCheckFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(report), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	written := bmNow.Add(-24 * time.Hour)
+	if err := os.Chtimes(path, written, written); err != nil {
+		t.Fatal(err)
+	}
+	out := summary(bmNow)
+	for _, want := range []string{"### Edge check\n", "#### Answer\n\nmodel 0.1", "```\n# a shell comment\n```"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("summary lacks %q", want)
+		}
+	}
+	if strings.Contains(out, "Stale") {
+		t.Error("a day-old edge check is not stale")
+	}
+	if out := summary(bmNow.Add(9 * 24 * time.Hour)); !strings.Contains(out, "**Stale: 10 days old") {
+		t.Error("a 10-day-old edge check must be flagged stale")
 	}
 }

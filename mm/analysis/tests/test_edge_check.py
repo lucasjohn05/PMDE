@@ -97,6 +97,32 @@ class PredictionsTest(unittest.TestCase):
         self.assertEqual(len(notes), 2)
 
 
+class CacheTest(unittest.TestCase):
+    def test_unsettled_results_are_not_kept(self):
+        calls = []  # the result Kalshi reports, call by call
+        with tempfile.TemporaryDirectory() as d:
+            orig = e.kalshi_public.event_markets
+            try:
+                e.kalshi_public.event_markets = lambda ev: [{"ticker": "T", "result": calls[-1] if calls else ""}]
+                calls.append("")
+                self.assertEqual(e.fetch_results(d, "E"), {}, "not settled yet")
+                calls.append("yes")
+                self.assertEqual(e.fetch_results(d, "E"), {"T": "yes"}, "fetched again, now settled")
+                calls.append("no")
+                self.assertEqual(e.fetch_results(d, "E"), {"T": "yes"}, "kept once settled")
+            finally:
+                e.kalshi_public.event_markets = orig
+
+
+class ProgressTest(unittest.TestCase):
+    def test_target_days(self):
+        rows = [{"day": "A", "p_model": 0.5, "p_mkt": 0.5, "y": 1.0, "source": "capture",
+                 "fitted": True, "c": 0.0}]
+        mono = {"pairs": 0, "rises": 0, "days": 0, "worst": 0}
+        self.assertIn("Trial: 1 of 30 live days, 29 to go.", e.report(rows, [], mono, target_days=30))
+        self.assertNotIn("Trial:", e.report(rows, [], mono))
+
+
 class CaptureFileTest(unittest.TestCase):
     def test_reads_a_compressed_day(self):
         # PMDE gzips days before yesterday in place; the plain file wins while both exist
