@@ -61,7 +61,11 @@ json to_json(const LogRecord& rec) {
                         {"size", r.target.size},
                         {"fair", r.target.fair},
                         {"half_spread", r.target.half_spread},
-                        {"skew", r.target.skew}};
+                        {"skew", r.target.skew},
+                        {"fair_mode", to_string(r.inputs.mode)},
+                        {"w", r.inputs.weight},
+                        {"model_fair", r.inputs.model},
+                        {"market_mid", opt(r.inputs.mid)}};
             } else if constexpr (std::is_same_v<T, PlaceLog>) {
                 json j = order_json(r.order);
                 j["t"] = r.ts;

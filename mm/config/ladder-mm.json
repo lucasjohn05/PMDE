@@ -1,6 +1,11 @@
 {
   "comment": "ladder-mm config. Prices and spreads in bps (100 = 1c); sizes in contracts. Unknown keys are errors. Fees are not here: they come from Kalshi's series API.",
   "series": "KXAAAGASD",
+  "fair": {
+    "comment": "fair = market mid + mid_weight x (model - mid), mid without our own orders; mode \"model\" quotes the model alone (docs/decisions.md D45)",
+    "mode": "mid_anchored",
+    "mid_weight": 0.2
+  },
   "quoter": {
     "min_half_spread": 100,
     "calibration_error_mult": 1.0,

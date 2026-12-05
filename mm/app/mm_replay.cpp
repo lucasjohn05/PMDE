@@ -14,8 +14,9 @@
 //             [--queue front_of_queue|through_only] --log events.jsonl
 //
 // --queue overrides the config's fill_sim.queue, so both bounds on the
-// paper fills can be run from one config. --limits picks a limits profile
-// other than the config's.
+// paper fills can be run from one config. --fair-mode (mid_anchored or
+// model) and --mid-weight override the config's "fair" the same way. --limits picks a limits
+// profile other than the config's.
 //
 // --markets supplies results (to settle at the end) and close times (to
 // stop quoting stop_before_close_ms before the close).
@@ -225,6 +226,19 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
     if (auto l = args.get("limits")) {
         cfg.use_limits(*l);
     }
+    if (auto m = args.get("fair-mode")) {
+        const auto mode = fair_mode_from(*m);
+        if (!mode) {
+            throw std::runtime_error("--fair-mode must be mid_anchored or model");
+        }
+        cfg.strategy.fair_mode = *mode;
+    }
+    if (auto w = args.get("mid-weight")) {
+        cfg.strategy.mid_weight = std::stod(*w);
+        if (!(cfg.strategy.mid_weight >= 0 && cfg.strategy.mid_weight <= 1)) {
+            throw std::runtime_error("--mid-weight must be in [0, 1]");
+        }
+    }
     const io::SeriesFees fees = load_fees(args);
     if (fees.series != cfg.series) {
         throw std::runtime_error("--series is " + fees.series + ", the config's series is " +
@@ -277,6 +291,7 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
                      {"latency_ms", cfg.fill_sim.latency_ms},
                      {"fees", io::to_json(fees)},
                      {"max_fair_market_gap", cfg.strategy.max_fair_market_gap},
+                     {"fair", io::fair_json(cfg.strategy)},
                      {"limits", io::limits_json(cfg)},
                      {"params", io::params_json(params, std::nullopt)}});
 
@@ -335,7 +350,7 @@ int main(int argc, char** argv) {
     try {
         const mm::app::Args args(argc, argv,
                                  {"session", "series", "trades", "episodes", "params", "markets",
-                                  "config", "log", "queue", "limits"},
+                                  "config", "log", "queue", "limits", "fair-mode", "mid-weight"},
                                  {});
         // "-" reads the session from stdin. PMDE's session recordings are
         // never compressed, but its daily segments are once a day old;

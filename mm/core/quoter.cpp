@@ -109,6 +109,60 @@ std::vector<TargetQuote> make_quotes(const Ladder& ladder, std::span<const Strik
     return q;
 }
 
+const char* to_string(FairMode m) {
+    switch (m) {
+        case FairMode::kModel:
+            return "model";
+        case FairMode::kMidAnchored:
+            return "mid_anchored";
+    }
+    return "?";
+}
+
+std::optional<FairMode> fair_mode_from(std::string_view s) {
+    if (s == "model") {
+        return FairMode::kModel;
+    }
+    if (s == "mid_anchored") {
+        return FairMode::kMidAnchored;
+    }
+    return std::nullopt;
+}
+
+Price anchored_fair(Price mid, Price model, double weight) {
+    return mid + static_cast<Price>(std::lround(weight * static_cast<double>(model - mid)));
+}
+
+namespace {
+
+// The best price on one side with size left after taking ours off.
+std::optional<Price> best_of_others(const std::vector<Quote>& levels, std::span<const Quote> own) {
+    for (const Quote& l : levels) {
+        SizeCenti size = l.size;
+        for (const Quote& o : own) {
+            if (o.price == l.price) {
+                size -= o.size;
+            }
+        }
+        if (size > 0) {
+            return l.price;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<Price> others_mid(const OrderBook& book, std::span<const Quote> own_bids,
+                                std::span<const Quote> own_asks) {
+    const auto bid = best_of_others(book.bids(), own_bids);
+    const auto ask = best_of_others(book.asks(), own_asks);
+    if (!bid || !ask) {
+        return std::nullopt;
+    }
+    return (*bid + *ask) / 2;
+}
+
 MarketGap market_gap(const OrderBook& book, Price fair) {
     MarketGap g;
     if (auto b = book.best_bid()) {

@@ -39,6 +39,9 @@ struct Config {
 
 Config load_config(std::istream& in);
 
+// The fair-value mode, weight and own-order handling, for the run line.
+nlohmann::json fair_json(const StrategyConfig& s);
+
 // The active limits, for the event log's run line.
 nlohmann::json limits_json(const Config& c);
 

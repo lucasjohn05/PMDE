@@ -16,7 +16,7 @@ the latest market data. The `run` and `exit` lines are local time.
 | `run` | first line | `mode` (replay/live/dry_run), `event`, `queue`, `latency_ms`, `params` |
 | `fair` | new params or a new rung | `event`, `rungs`: `market`, `strike_e4`, `quoted`, `why` (`outside_fitted_range`, `no_forecast`, or null); if the model priced the strike, also `c`, `p_raw` (as written), `p_above` (after the isotonic fit), `fair`, `moved` (bps the fit moved it), `calibration_error`, `half_spread` |
 | `top` | a rung's best bid/ask, size or trust changed | `market`, `bid`, `ask` (null if empty), `bid_size_centi`, `ask_size_centi`, `trusted` |
-| `quote` | our target on a rung changed | `market`, `bid`, `ask` (null: not quoting that side), `size`, `fair`, `half_spread`, `skew` |
+| `quote` | our target on a rung changed | `market`, `bid`, `ask` (null: not quoting that side), `size`, `fair` (the fair quoted around), `half_spread`, `skew`; what `fair` was made from (decisions D45): `fair_mode` (`mid_anchored` or `model`), `w`, `model_fair` (the model's fair, bps), `market_mid` (the book's mid without our own orders; null in `model` mode, and in `mid_anchored` mode when one side has no one else's order, in which case the rung is not quoted) |
 | `place` | an order sent | `client_id`, `market`, `side` (buy/sell YES), `price`, `size` |
 | `cancel` | a cancel sent | `client_id`, `market` |
 | `ack` / `cancel_ack` | the exchange (or fill_sim) confirmed | `client_id`, `market` |

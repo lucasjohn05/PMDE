@@ -197,6 +197,9 @@ int run(const app::Args& args) {
     const TimeMs start = io::system_clock_ms();
     cfg.strategy.order_prefix = "mm" + std::to_string(start / 1000);  // unique per run
     cfg.strategy.stop_quoting_at = close_ms - cfg.stop_before_close_ms;
+    // Only orders actually sent rest in Kalshi's book: a dry run's are
+    // simulated, so its anchor mid takes nothing off (open-questions Q16).
+    cfg.strategy.book_has_own_orders = live;
 
     std::ofstream log_file(args.require("log"), std::ios::app);
     if (!log_file) {
@@ -215,6 +218,7 @@ int run(const app::Args& args) {
                    {"latency_ms", cfg.fill_sim.latency_ms},
                    {"fees", io::to_json(fees)},
                    {"max_fair_market_gap", cfg.strategy.max_fair_market_gap},
+                   {"fair", io::fair_json(cfg.strategy)},
                    {"limits", io::limits_json(cfg)},
                    {"collateral",
                     {{"worst_e4", worst},

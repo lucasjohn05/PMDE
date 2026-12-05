@@ -224,5 +224,27 @@ TEST(Quoter, OurQuotesNeverContradictEachOther) {
     }
 }
 
+TEST(Quoter, AnchoredFairMovesTheMidTowardTheModel) {
+    EXPECT_EQ(anchored_fair(5000, 7000, 0.2), 5400);
+    EXPECT_EQ(anchored_fair(5000, 3000, 0.2), 4600);
+    EXPECT_EQ(anchored_fair(5000, 7000, 0.0), 5000) << "w = 0: the market";
+    EXPECT_EQ(anchored_fair(5000, 7000, 1.0), 7000) << "w = 1: the model";
+    EXPECT_EQ(fair_mode_from("mid_anchored"), FairMode::kMidAnchored);
+    EXPECT_EQ(fair_mode_from("model"), FairMode::kModel);
+    EXPECT_FALSE(fair_mode_from("mid"));
+}
+
+TEST(Quoter, OthersMidTakesOurOrdersOff) {
+    OrderBook b;
+    b.apply(snapshot("M", {{6000, 5}, {5000, 10}}, {{8000, 10}}));
+    EXPECT_EQ(others_mid(b, {}, {}), 7000);
+    const std::vector<Quote> ours{{6000, 500}};  // the whole 60c level is ours
+    EXPECT_EQ(others_mid(b, ours, {}), 6500);
+    const std::vector<Quote> part{{6000, 300}};  // someone else is there too
+    EXPECT_EQ(others_mid(b, part, {}), 7000);
+    const std::vector<Quote> ask{{8000, 1000}};
+    EXPECT_FALSE(others_mid(b, {}, ask)) << "only we offer: no mid";
+}
+
 }  // namespace
 }  // namespace mm

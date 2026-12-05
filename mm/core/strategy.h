@@ -39,6 +39,16 @@ struct StrategyConfig {
     // market disagree, and our fills come from those who are right
     // (docs/findings-26dec05.md). 15c by default.
     Price max_fair_market_gap = 1500;
+    // The fair value quoted (core/quoter.h, FairMode): by default the
+    // market's mid moved a fifth of the way to the model. The gap guard
+    // above always compares the model's own fair with the market, so it
+    // skips the same rungs in either mode.
+    FairMode fair_mode = FairMode::kMidAnchored;
+    double mid_weight = 0.2;
+    // Whether the books carry our own resting orders, which the anchor mid
+    // must not include. Live: yes, as far as we know (open-questions Q16).
+    // A replay: no, its orders are simulated.
+    bool book_has_own_orders = false;
 };
 
 // --- What the strategy logs (log/event_log.h writes these as JSONL) ------
@@ -61,6 +71,7 @@ struct QuoteLog {  // our target on a rung changed
     TimeMs ts;
     std::string market;
     TargetQuote target;
+    FairInputs inputs;  // what target.fair was made from
 };
 struct PlaceLog {
     TimeMs ts;
@@ -167,6 +178,9 @@ class Strategy {
     Output requote(TimeMs ts);
     void reprice(TimeMs ts, Output& out);  // fair values for the current rungs
     void place(TimeMs ts, std::size_t rung, Side side, Price price, Contracts size, Output& out);
+    // The quoted fair value's inputs for a rung; in kMidAnchored mode, the
+    // market mid without our own orders (nullopt: no two-sided market).
+    FairInputs fair_inputs(std::size_t rung) const;
     RiskView risk_view(const std::string& market, Side side) const;
     void log_top(TimeMs ts, std::size_t rung, Output& out);
 

@@ -61,6 +61,15 @@ forecasts "change > c".
    linear between the file's points and flat beyond them. Defaults 1c and
    1.0 (`config/ladder-mm.json`, `quoter`).
 
+## The fair value quoted
+
+By default the engine does not quote the model's probability itself. It
+quotes the market's mid moved toward it: fair = mid + w x (model - mid),
+w = 0.2, the mid being the rung's book without our own orders (decisions
+D45). `"fair": {"mode": "model"}` quotes the model alone. Rules 1 and 2
+above decide which rungs can be quoted in either mode; a mid-anchored
+rung also needs someone else's order on both sides of its book.
+
 ## Freshness
 
 `mm_live` compares `as_of` with the session's open (the earliest

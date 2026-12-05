@@ -66,13 +66,24 @@ Config load_config(std::istream& in) {
     }
     only_keys(j, "config",
               {"series", "quoter", "risk", "fill_sim", "replace_threshold", "stop_before_close_ms",
-               "max_fair_market_gap", "comment"});
+               "max_fair_market_gap", "fair", "comment"});
     Config c;
     c.series = j.value("series", c.series);
     StrategyConfig& s = c.strategy;
     read_int(j, "replace_threshold", s.replace_threshold, kTick, kMaxPrice);
     read_int(j, "max_fair_market_gap", s.max_fair_market_gap, kTick, kMaxPrice);
     read_int(j, "stop_before_close_ms", c.stop_before_close_ms, 0, 24 * 3600 * 1000);
+    if (auto f = j.find("fair"); f != j.end()) {
+        only_keys(*f, "fair", {"mode", "mid_weight", "comment"});
+        if (f->contains("mode")) {
+            const auto m = fair_mode_from(f->at("mode").get<std::string>());
+            if (!m) {
+                throw std::invalid_argument("fair.mode: must be \"mid_anchored\" or \"model\"");
+            }
+            s.fair_mode = *m;
+        }
+        read_double(*f, "mid_weight", s.mid_weight, 0, 1);
+    }
     if (auto q = j.find("quoter"); q != j.end()) {
         only_keys(*q, "quoter",
                   {"min_half_spread", "calibration_error_mult", "skew_per_contract",
@@ -138,6 +149,12 @@ Config load_config(std::istream& in) {
         c.fill_sim.queue = parse_queue_model(f->value("queue", "front_of_queue"));
     }
     return c;
+}
+
+nlohmann::json fair_json(const StrategyConfig& s) {
+    return {{"mode", to_string(s.fair_mode)},
+            {"w", s.mid_weight},
+            {"book_has_own_orders", s.book_has_own_orders}};
 }
 
 nlohmann::json limits_json(const Config& c) {

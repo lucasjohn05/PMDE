@@ -178,3 +178,20 @@ order is fully funded at up to 99c. This can only overstate collateral.
 **To settle.** Kalshi's margin and collateral docs, or the balance moves
 around the first live orders and fills.
 
+
+### Q16. Does Kalshi's order book include our own resting orders?
+
+The mid-anchored fair (decisions D45) anchors to the market's mid, which
+must not include our own quotes: otherwise the fair drifts to whatever we
+quote, and at w = 0.2 back to the model's own probability within a few
+requotes. Whether the `orderbook_delta` channel's levels include the
+subscriber's own resting orders is not stated in what was read.
+**Assumption.** They do: the book is every resting order. In a live run
+(`--live`), the anchor mid takes our acknowledged orders' remaining size
+off the levels they rest at (`others_mid`, core/quoter.h). A dry run and
+a replay take nothing off: their orders are simulated. If the
+assumption is wrong, a level we think is only ours still holds someone
+else's size and is skipped, so the anchor comes from the next level:
+a wider mid, never one made of our own quotes.
+**To settle.** The first live minutes: a level's size should drop by our
+size when our order there is cancelled.

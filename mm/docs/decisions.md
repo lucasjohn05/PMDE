@@ -633,3 +633,29 @@ for a copy someone compressed by hand.
 four approved dependencies (it is only there indirectly, through
 libcurl). Ask before adding it if replays of compressed files become
 routine.
+
+## D45. Mid-anchored fair value: the market leads, the model leans
+
+**What.** A fair-value mode (`fair.mode` in the config, default
+`mid_anchored`): fair = market mid + w x (model - mid), w = `mid_weight`
+(default 0.2). The mid is the rung's trusted book's, without our own
+resting orders (open-questions Q16); a rung with no one else's order on
+one side is not quoted. `model` mode quotes the model's probability as
+before. `mm_replay --fair-mode`/`--mid-weight` override the config. Every
+`quote` record carries `fair_mode`, `w`, `model_fair` and `market_mid`.
+The width (D42) and the skew are unchanged.
+**Why.** The edge check (docs/edge-check.md) found the market's opening
+mid as good as or better than the model on the 18 live days. Quoting
+around the market and leaning toward the model keeps some of whatever
+edge the model has while trusting the better-calibrated input more.
+**The Q14 gap guard** still compares the model's own fair with the
+market, as in `model` mode, so it skips the same rungs in both modes.
+Measured on the anchored fair it would be 1/w = 5 times looser: a rung
+would be skipped only where the model is 75c from the market.
+**Rejected.** Anchoring to the mid at the open, fixed for the day: the
+market moves through the session and the anchor should too. A mid that
+includes our own orders: it is self-referential (Q16). Narrowing the
+width by w: the calibration error is the model's, not the anchored
+fair's, and is a floor of 1c almost everywhere anyway.
+**26DEC02** (docs/findings-26dec02-fair-modes.md): one fill in each mode
+in the first minute, on the same rung; too little to choose w.

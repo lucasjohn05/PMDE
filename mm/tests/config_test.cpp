@@ -31,6 +31,8 @@ TEST(Config, TheCheckedInConfigLoadsWithTheSmallProfile) {
     EXPECT_FALSE(c.strategy.risk.max_gross_contracts);
     EXPECT_EQ(c.strategy.risk.daily_loss_cap, 25 * 10000);
     EXPECT_EQ(limits_json(c)["profile"], "full");
+    EXPECT_EQ(c.strategy.fair_mode, FairMode::kMidAnchored);
+    EXPECT_DOUBLE_EQ(c.strategy.mid_weight, 0.2);
     EXPECT_THROW(c.use_limits("huge"), std::invalid_argument);
 }
 
@@ -134,6 +136,39 @@ TEST(Params, RefusesAnIncompleteOrMalformedFile) {
     EXPECT_THROW(params_from(with(R"("calibration_error")", R"("errors")")), std::invalid_argument);
     EXPECT_THROW(params_from(with(R"("p_prev")", R"("mean")")), std::invalid_argument)
         << "the old parametric file is refused, not half-read";
+}
+
+TEST(Config, FairMode) {
+    std::istringstream none("{}");
+    const Config d = load_config(none);
+    EXPECT_EQ(d.strategy.fair_mode, FairMode::kMidAnchored) << "the default";
+    EXPECT_DOUBLE_EQ(d.strategy.mid_weight, 0.2);
+    std::istringstream model(R"({"fair":{"mode":"model"}})");
+    EXPECT_EQ(load_config(model).strategy.fair_mode, FairMode::kModel);
+    std::istringstream w(R"({"fair":{"mode":"mid_anchored","mid_weight":0.35}})");
+    const Config c = load_config(w);
+    EXPECT_DOUBLE_EQ(c.strategy.mid_weight, 0.35);
+    EXPECT_EQ(fair_json(c.strategy)["mode"], "mid_anchored");
+    EXPECT_EQ(fair_json(c.strategy)["book_has_own_orders"], false);
+    std::istringstream bad(R"({"fair":{"mode":"mid"}})");
+    EXPECT_THROW(load_config(bad), std::invalid_argument);
+    std::istringstream range(R"({"fair":{"mid_weight":1.5}})");
+    EXPECT_THROW(load_config(range), std::invalid_argument);
+    std::istringstream typo(R"({"fair":{"weight":0.3}})");
+    EXPECT_THROW(load_config(typo), std::invalid_argument);
+}
+
+TEST(EventLog, QuoteRecordsCarryTheFairInputs) {
+    QuoteLog q{9, "M", TargetQuote{}, FairInputs{FairMode::kMidAnchored, 0.2, 7200, 6400}};
+    q.target.fair = 6560;
+    const auto j = mm::log::to_json(q);
+    EXPECT_EQ(j["fair_mode"], "mid_anchored");
+    EXPECT_DOUBLE_EQ(j["w"].get<double>(), 0.2);
+    EXPECT_EQ(j["model_fair"], 7200);
+    EXPECT_EQ(j["market_mid"], 6400);
+    EXPECT_EQ(j["fair"], 6560);
+    q.inputs.mid.reset();
+    EXPECT_TRUE(mm::log::to_json(q)["market_mid"].is_null());
 }
 
 TEST(EventLog, EveryRecordHasTimeAndKind) {

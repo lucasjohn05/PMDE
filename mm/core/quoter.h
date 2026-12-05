@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "core/ladder.h"
@@ -76,5 +77,37 @@ struct MarketGap {
     std::optional<Price> ask;
 };
 MarketGap market_gap(const OrderBook& book, Price fair);
+
+// --- The fair value quoted (docs/decisions.md, D45) -----------------------
+//
+// kModel quotes the model's probability as the fair value. kMidAnchored
+// moves the market's mid toward it by a weight w:
+//     fair = mid + w x (model - mid)
+// so w = 0 quotes the market's mid and w = 1 the model. The edge check
+// (docs/edge-check.md) found the market's opening mid as good as or better
+// than the model, so by default the market leads: w = 0.2.
+enum class FairMode { kModel, kMidAnchored };
+const char* to_string(FairMode m);
+std::optional<FairMode> fair_mode_from(std::string_view s);
+
+// What a rung's quoted fair value was made from, logged on every quote.
+struct FairInputs {
+    FairMode mode = FairMode::kModel;
+    double weight = 0;         // w; unused by kModel
+    Price model = 0;           // the model's fair (StrikeFair::fair)
+    std::optional<Price> mid;  // the market's mid (others' orders only); none: not quoted
+};
+
+// mid + w x (model - mid), rounded to the nearest bps.
+Price anchored_fair(Price mid, Price model, double weight);
+
+// The mid of the book without our own resting orders: `own_bids` and
+// `own_asks` (price, remaining size) are taken off the levels they rest
+// at, and the best level with anyone else's size left is the best price.
+// (bid + ask) / 2, rounded down like market_gap's; nullopt unless both
+// sides have someone else's size. Pass empty spans when the book cannot
+// contain our orders (a replay: they are simulated).
+std::optional<Price> others_mid(const OrderBook& book, std::span<const Quote> own_bids,
+                                std::span<const Quote> own_asks);
 
 }  // namespace mm

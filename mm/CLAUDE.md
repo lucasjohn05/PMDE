@@ -53,6 +53,8 @@ fair value per strike, with three rules:
    range, or that the model gave no probability for. Log the skips.
 3. Width: half-spread per strike = max(min_half_spread, k x the calibration error at
    its threshold); k and min_half_spread are configurable (defaults 1.0 and 1c).
+By default the quoted fair is the market's mid moved toward the model by w = 0.2
+(docs/decisions.md D45); `"fair": {"mode": "model"}` quotes the model alone.
 The engine never fits a distribution. A parametric forecast (mean, sigma, df) from the
 gas model is future work (docs/open-questions.md, Q1). Before anything goes live, the
 model's probabilities must beat the market's opening mid (docs/edge-check.md).

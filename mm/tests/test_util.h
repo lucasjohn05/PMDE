@@ -17,9 +17,12 @@ inline FeeSchedule gas_fees() { return quadratic_fees(1'000'000); }
 // A schedule with maker fees (0.0175), to test the maker path.
 inline FeeSchedule with_maker_fees() { return {kTakerRatePpm, kMakerRatePpm, 1'000'000}; }
 
+// Quotes the model's own fair value (FairMode::kModel), which most tests
+// check prices against; the mid-anchored default has its own tests.
 inline StrategyConfig strategy_config() {
     StrategyConfig c;
     c.fees = gas_fees();
+    c.fair_mode = FairMode::kModel;
     return c;
 }
 

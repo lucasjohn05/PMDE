@@ -170,6 +170,28 @@ RiskView Strategy::risk_view(const std::string& market, Side side) const {
     return v;
 }
 
+FairInputs Strategy::fair_inputs(std::size_t rung) const {
+    FairInputs in{cfg_.fair_mode, cfg_.mid_weight, fairs_[rung].fair, std::nullopt};
+    const Rung& r = ladder_.rungs()[rung];
+    if (cfg_.fair_mode != FairMode::kMidAnchored || !fairs_[rung].quotable() || !r.book.trusted()) {
+        return in;
+    }
+    std::vector<Quote> own_bids, own_asks;
+    if (cfg_.book_has_own_orders) {
+        // Orders the exchange has acknowledged rest in its book; one not
+        // yet acknowledged may not, and is left in.
+        for (const WorkingOrder& o : orders_.orders()) {
+            if (o.market == r.market && o.state != WorkingOrder::State::kPendingNew &&
+                o.remaining_centi > 0) {
+                (o.side == Side::kBuy ? own_bids : own_asks)
+                    .push_back({o.price, o.remaining_centi});
+            }
+        }
+    }
+    in.mid = others_mid(r.book, own_bids, own_asks);
+    return in;
+}
+
 void Strategy::place(TimeMs ts, std::size_t rung, Side side, Price price, Contracts size,
                      Output& out) {
     const std::string& market = ladder_.rungs()[rung].market;
@@ -221,17 +243,29 @@ Output Strategy::requote(TimeMs ts) {
     const bool quoting =
         params_ && !killed_ && !halted_ && !stopped_ && fairs_.size() == rungs.size();
     std::vector<TargetQuote> targets(rungs.size());
+    std::vector<FairInputs> inputs(rungs.size());
     if (quoting) {
         std::vector<SizeCenti> positions;
         positions.reserve(rungs.size());
         for (const Rung& r : rungs) {
             positions.push_back(inventory_.position(r.market).yes_centi);
         }
+        std::vector<StrikeFair> quoted = fairs_;
+        for (std::size_t i = 0; i < rungs.size(); ++i) {
+            inputs[i] = fair_inputs(i);
+            if (inputs[i].mid) {
+                quoted[i].fair = anchored_fair(*inputs[i].mid, fairs_[i].fair, cfg_.mid_weight);
+            }
+        }
         targets =
-            make_quotes(ladder_, fairs_, positions, inventory_.ladder_net_centi(), cfg_.quoter);
+            make_quotes(ladder_, quoted, positions, inventory_.ladder_net_centi(), cfg_.quoter);
         for (std::size_t i = 0; i < rungs.size(); ++i) {
             if (!rungs[i].book.trusted() || !fairs_[i].quotable()) {
                 continue;  // not quoted anyway; the skip state waits for a book
+            }
+            if (cfg_.fair_mode == FairMode::kMidAnchored && !inputs[i].mid) {
+                targets[i].bid.reset();  // nothing to anchor to: one side has only us, or no one
+                targets[i].ask.reset();
             }
             const Price fair = fairs_[i].fair;
             const MarketGap g = market_gap(rungs[i].book, fair);
@@ -258,7 +292,7 @@ Output Strategy::requote(TimeMs ts) {
         auto last = last_target_.find(market);
         if (quoting && (last == last_target_.end() || last->second.bid != t.bid ||
                         last->second.ask != t.ask)) {
-            out.logs.push_back(QuoteLog{ts, market, t});
+            out.logs.push_back(QuoteLog{ts, market, t, inputs[i]});
             last_target_[market] = t;
         }
         for (Side side : {Side::kBuy, Side::kSell}) {

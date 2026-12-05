@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include "test_util.h"
 
@@ -272,6 +273,108 @@ TEST(Strategy, LogsLadderViolations) {
     ASSERT_EQ(v.size(), 1u);
     EXPECT_EQ(v[0].episode.max_edge, 500);
     EXPECT_EQ(v[0].episode.end - v[0].episode.start, 20);
+}
+
+StrategyConfig anchored(bool book_has_own_orders = false) {
+    StrategyConfig cfg = test::strategy_config();
+    cfg.fair_mode = FairMode::kMidAnchored;
+    cfg.mid_weight = 0.2;
+    cfg.book_has_own_orders = book_has_own_orders;
+    return cfg;
+}
+
+QuoteLog quote_for(const Output& o, const std::string& market) {
+    for (const auto& q : logs_of<QuoteLog>(o)) {
+        if (q.market == market) {
+            return q;
+        }
+    }
+    ADD_FAILURE() << "no quote record for " << market;
+    return {};
+}
+
+TEST(Strategy, MidAnchoredQuotesAFifthOfTheWayToTheModel) {
+    Rig r(anchored());
+    Output o = r.s.on_params(10, params(3.4825));
+    const Price model = logs_of<FairLog>(o).at(0).fairs.at(0).fair;
+    // G-3.480: book 50c/90c, mid 70c.
+    QuoteLog q = quote_for(o, "G-3.480");
+    EXPECT_EQ(q.inputs.mode, FairMode::kMidAnchored);
+    EXPECT_DOUBLE_EQ(q.inputs.weight, 0.2);
+    EXPECT_EQ(q.inputs.model, model);
+    EXPECT_EQ(q.inputs.mid, 7000);
+    EXPECT_EQ(q.target.fair, anchored_fair(7000, model, 0.2));
+    // The market moves to 60c/66c (mid 63c): the fair follows it.
+    o = r.s.on_market(snapshot("G-3.480", {{6000, 10}}, {{6600, 10}}, 20));
+    q = quote_for(o, "G-3.480");
+    EXPECT_EQ(q.inputs.mid, 6300);
+    EXPECT_EQ(q.target.fair, 6300 + std::lround(0.2 * (model - 6300)));
+}
+
+TEST(Strategy, ModelModeQuotesTheModel) {
+    Rig r;  // test::strategy_config(): kModel
+    const Output o = r.s.on_params(10, params(3.4825));
+    const QuoteLog q = quote_for(o, "G-3.480");
+    EXPECT_EQ(q.inputs.mode, FairMode::kModel);
+    EXPECT_FALSE(q.inputs.mid);
+    EXPECT_EQ(q.target.fair, logs_of<FairLog>(o).at(0).fairs.at(0).fair);
+}
+
+TEST(Strategy, MidAnchoredDoesNotQuoteAOneSidedMarket) {
+    Rig r(anchored());
+    r.s.on_params(10, params(3.4825));
+    const Output o = r.s.on_market(snapshot("G-3.480", {{6000, 10}}, {}, 20));
+    const QuoteLog q = quote_for(o, "G-3.480");
+    EXPECT_FALSE(q.inputs.mid);
+    EXPECT_FALSE(q.target.bid);
+    EXPECT_FALSE(q.target.ask);
+    for (const auto& p : actions_of<PlaceOrder>(o)) {
+        EXPECT_NE(p.market, "G-3.480");
+    }
+}
+
+TEST(Strategy, MidAnchoredStillSkipsWhereTheModelDisagrees) {
+    // The guard compares the model's fair (about 70c) with the market, not
+    // the anchored fair (within w of the mid): 10c/20c is still skipped.
+    Rig r(anchored());
+    r.s.on_params(10, params(3.4825));
+    const Output o = r.s.on_market(snapshot("G-3.480", {{1000, 10}}, {{2000, 10}}, 20));
+    const auto skips = logs_of<SkipLog>(o);
+    ASSERT_EQ(skips.size(), 1u);
+    EXPECT_TRUE(skips[0].skipping);
+    EXPECT_GT(skips[0].fair, 6000) << "the model's fair";
+}
+
+TEST(Strategy, LiveAnchorTakesOurOwnOrdersOffTheBook) {
+    // Live, the book carries our acknowledged orders. Our G-3.480 bid alone
+    // at the top must not move the anchor; in a replay nothing is taken off.
+    for (const bool own : {true, false}) {
+        Rig r(anchored(own));
+        Output o = r.s.on_params(10, params(3.4825));
+        const PlaceOrder* bid = nullptr;
+        const auto places = actions_of<PlaceOrder>(o);
+        for (const auto& p : places) {
+            if (p.market == "G-3.480" && p.side == Side::kBuy) {
+                bid = &p;
+            }
+        }
+        ASSERT_NE(bid, nullptr);
+        r.s.on_exec(exec_report(ExecKind::kAck, bid->client_id, bid->market, 15));
+        // The book now shows our bid on top (5 contracts), others at 50c and 90c.
+        o = r.s.on_market(
+            snapshot("G-3.480", {{bid->price, bid->size}, {5000, 10}}, {{9000, 10}}, 20));
+        const auto qs = logs_of<QuoteLog>(o);
+        const Price others = 7000, with_ours = (bid->price + 9000) / 2;
+        if (own) {
+            // others' mid is unchanged at 70c: the target does not move.
+            EXPECT_TRUE(std::none_of(qs.begin(), qs.end(), [](const QuoteLog& q) {
+                return q.market == "G-3.480";
+            })) << "anchored to our own bid";
+        } else {
+            ASSERT_NE(with_ours, others);
+            EXPECT_EQ(quote_for(o, "G-3.480").inputs.mid, with_ours);
+        }
+    }
 }
 
 }  // namespace
