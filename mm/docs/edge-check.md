@@ -135,7 +135,9 @@ python -m gas.wholesale --fetch && python -m gas.markets && python -m gas.datase
 python -m gas.asym --days DAYS        # writes reports/asym.md and data/asym/<set>/
 cd ../mm
 for k in old lags asym; do
-  python -m analysis.edge_check --days ../gas/data/asym/$k/days --opens OPENS --cache CACHE       --history ../gas/data/asym/$k/scored_rungs.csv --model ../gas/paper/model.json       --out edge-$k.md
+  python -m analysis.edge_check --days ../gas/data/asym/$k/days --opens OPENS --cache CACHE \
+      --history ../gas/data/asym/$k/scored_rungs.csv --model ../gas/paper/model.json \
+      --out edge-$k.md
 done
 ```
 
