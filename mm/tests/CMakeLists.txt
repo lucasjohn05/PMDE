@@ -1,16 +1,22 @@
 add_executable(mm_tests
     book_test.cpp
+    config_test.cpp
     consistency_test.cpp
     fees_test.cpp
+    fill_sim_test.cpp
     ladder_model_test.cpp
     ladder_test.cpp
+    quoter_test.cpp
     replay_reader_test.cpp
     rfc3339_test.cpp
+    risk_inventory_orders_test.cpp
+    strategy_test.cpp
     strike_test.cpp
     types_test.cpp
 )
-target_link_libraries(mm_tests PRIVATE mm_core mm_io GTest::gtest_main)
-target_compile_definitions(mm_tests PRIVATE MM_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(mm_tests PRIVATE mm_core mm_io mm_log GTest::gtest_main)
+target_compile_definitions(mm_tests PRIVATE MM_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
+                                            MM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 mm_strict(mm_tests)
 
 include(GoogleTest)
@@ -23,3 +29,17 @@ set_tests_properties(mm_replay.finds_a_violation PROPERTIES
     PASS_REGULAR_EXPRESSION "violations: 1 episodes, 1 with at least 1 contract.*G-3.480 +G-3.485 .* 3c .*\\(3.0s\\)")
 add_test(NAME mm_replay.rejects_unknown_options COMMAND mm_replay --nope 1)
 set_tests_properties(mm_replay.rejects_unknown_options PROPERTIES WILL_FAIL TRUE)
+
+# The backtest end to end. At t=1.0s we bid 39c on G-3.480 (under the 40c
+# ask; fair is about 73c); the order rests at 1.25s, so the 1.1s print
+# misses it and the 3.0s print of 8 at 39c fills our 5. G-3.480 settles
+# Yes: 5 x (100c - 39c) = $3.05, less a 3c maker fee (0.0175 x 5 x 0.39 x
+# 0.61 = 2.08c, rounded up).
+add_test(NAME mm_replay.backtest
+         COMMAND mm_replay --session ${CMAKE_CURRENT_SOURCE_DIR}/data/violation_session.jsonl
+                 --params ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_params.json
+                 --trades ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_trades.jsonl
+                 --markets ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_markets.json
+                 --log ${CMAKE_CURRENT_BINARY_DIR}/backtest_events.jsonl)
+set_tests_properties(mm_replay.backtest PROPERTIES
+    PASS_REGULAR_EXPRESSION "1 fills, 5 contracts, fees [$]0.0300.*P&L after fees, settled: [$]3.0200")

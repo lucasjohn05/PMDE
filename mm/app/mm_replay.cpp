@@ -1,98 +1,98 @@
 // mm_replay: runs a PMDE session recording through the same core code the
 // live trader uses.
 //
-//   mm_replay --session opens/sessions/KXAAAGASD/KXAAAGASD-26DEC05.jsonl \
-//             [--trades trades.jsonl] [--episodes episodes.jsonl]
+// Inconsistency report (Step 4):
+//   mm_replay --session KXAAAGASD-26DEC05.jsonl [--episodes episodes.jsonl]
 //
-// It rebuilds every rung's book and, after each book change, looks for
-// places the ladder contradicts itself (core/consistency.h). Each
-// violation is tracked from when it appears to when it is gone, written
-// as one JSON line to --episodes, and summarised on stdout.
+// Backtest (Step 5): the full strategy against the recorded books, with
+// paper fills from the recorded trades (core/fill_sim.h):
+//   mm_replay --session KXAAAGASD-26DEC05.jsonl --params params.json \
+//             --trades KXAAAGASD-26DEC05.trades.jsonl \
+//             [--markets KXAAAGASD-26DEC05.markets.json] [--config ladder-mm.json] \
+//             --log events.jsonl
+//
+// --markets supplies results (to settle at the end) and close times (to
+// stop quoting stop_before_close_ms before the close).
 
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 #include "app/args.h"
 #include "core/consistency.h"
+#include "core/fill_sim.h"
 #include "core/ladder.h"
+#include "core/strategy.h"
+#include "io/config.h"
 #include "io/replay_reader.h"
 #include "io/rfc3339.h"
+#include "log/event_log.h"
 #include "log/jsonl_writer.h"
 
 namespace {
 
 using namespace mm;
 
-nlohmann::json episode_json(const ViolationEpisode& e) {
-    return {
-        {"kind", "violation"},
-        {"easy_market", e.easy_market},
-        {"hard_market", e.hard_market},
-        {"easy_strike_e4", e.easy_strike},
-        {"hard_strike_e4", e.hard_strike},
-        {"start_ms", e.start},
-        {"end_ms", e.end},
-        {"start", io::format_rfc3339_ms(e.start)},
-        {"duration_ms", e.end - e.start},
-        {"open_at_end", e.open_at_end},
-        {"updates", e.updates},
-        {"first_edge_bps", e.first_edge},
-        {"first_top_size_centi", e.first_top_size},
-        {"max_edge_bps", e.max_edge},
-        {"max_top_size_centi", e.max_top_size},
-        {"max_crossable_size_centi", e.max_crossable_size},
-        {"max_crossable_gross", e.max_crossable_gross},
-        {"max_crossable_net", e.max_crossable_net},
-    };
-}
-
 std::string dollars(Money m) {
     char buf[32];
+    const Money a = m < 0 ? -m : m;
     std::snprintf(buf, sizeof buf, "%s$%lld.%04lld", m < 0 ? "-" : "",
-                  static_cast<long long>((m < 0 ? -m : m) / 10000),
-                  static_cast<long long>((m < 0 ? -m : m) % 10000));
+                  static_cast<long long>(a / 10000), static_cast<long long>(a % 10000));
     return buf;
 }
 
-int run(const app::Args& args) {
-    std::ifstream session_file(args.require("session"));
-    if (!session_file) {
-        std::cerr << "mm_replay: cannot open " << args.require("session") << "\n";
-        return 2;
+template <typename T>
+T open_and(const std::string& path, T (*load)(std::istream&)) {
+    std::ifstream f(path);
+    if (!f) {
+        throw std::runtime_error("cannot open " + path);
     }
-    std::vector<Trade> trades;
+    return load(f);
+}
+
+std::vector<Trade> load_trades(const app::Args& args) {
     if (auto path = args.get("trades")) {
-        std::ifstream f(*path);
-        if (!f) {
-            std::cerr << "mm_replay: cannot open " << *path << "\n";
-            return 2;
-        }
-        trades = io::read_trades(f);
+        return open_and<std::vector<Trade>>(*path, io::read_trades);
     }
+    return {};
+}
+
+// Adds a rung the first time its market shows up. Only "greater" rungs
+// make a ladder; anything else is reported once and left out.
+bool admit_rung(const io::RungMeta& rung, std::set<std::string>& skipped) {
+    if (rung.strike_type == "greater") {
+        return true;
+    }
+    if (skipped.insert(rung.market).second) {
+        std::cerr << "mm_replay: skipping " << rung.market << " (strike_type \"" << rung.strike_type
+                  << "\")\n";
+    }
+    return false;
+}
+
+int run_consistency(const app::Args& args, std::istream& session_file) {
     std::ofstream episodes_file;
     std::optional<log::JsonlWriter> episodes;
     if (auto path = args.get("episodes")) {
         episodes_file.open(*path);
         if (!episodes_file) {
-            std::cerr << "mm_replay: cannot write " << *path << "\n";
-            return 2;
+            throw std::runtime_error("cannot write " + *path);
         }
         episodes.emplace(episodes_file);
     }
-
     io::SessionReader reader(session_file);
-    io::ReplaySource source(reader, std::move(trades));
+    io::ReplaySource source(reader, load_trades(args));
     Ladder ladder;
     const FeeSchedule fees;
     ViolationTracker tracker;
-    std::set<std::string> skipped_markets;
+    std::set<std::string> skipped;
     std::vector<ViolationEpisode> all;
     std::size_t book_events = 0, trade_events = 0, stale_events = 0, rejected = 0;
     TimeMs first_ts = 0, last_ts = 0;
@@ -100,7 +100,7 @@ int run(const app::Args& args) {
     auto record = [&](std::vector<ViolationEpisode> ended) {
         for (auto& e : ended) {
             if (episodes) {
-                episodes->write(episode_json(e));
+                episodes->write(log::to_json(ViolationLog{e}));
             }
             all.push_back(std::move(e));
         }
@@ -116,13 +116,7 @@ int run(const app::Args& args) {
         }
         ++book_events;
         if (item->rung && !ladder.index_of(item->rung->market)) {
-            // Only "greater" rungs make a ladder; anything else is reported
-            // and left out rather than guessed at.
-            if (item->rung->strike_type != "greater") {
-                if (skipped_markets.insert(item->rung->market).second) {
-                    std::cerr << "mm_replay: skipping " << item->rung->market << " (strike_type \""
-                              << item->rung->strike_type << "\")\n";
-                }
+            if (!admit_rung(*item->rung, skipped)) {
                 continue;
             }
             ladder.add_rung(item->rung->market, item->rung->strike);
@@ -137,7 +131,6 @@ int run(const app::Args& args) {
     }
     record(tracker.finish(last_ts));
 
-    // Summary.
     std::size_t whole = 0, net_positive = 0;
     TimeMs violated_ms = 0;
     for (const auto& e : all) {
@@ -175,12 +168,137 @@ int run(const app::Args& args) {
     return 0;
 }
 
+int run_strategy(const app::Args& args, std::istream& session_file) {
+    io::Config cfg;
+    if (auto path = args.get("config")) {
+        cfg = open_and<io::Config>(*path, io::load_config);
+    }
+    const ModelParams params = open_and<ModelParams>(args.require("params"), io::load_params);
+    std::map<std::string, io::MarketInfo> markets;
+    if (auto path = args.get("markets")) {
+        for (auto& m : open_and<std::vector<io::MarketInfo>>(*path, io::load_markets)) {
+            markets[m.ticker] = m;
+        }
+    }
+    TimeMs close_ms = 0;
+    for (const auto& [ticker, m] : markets) {
+        close_ms = std::max(close_ms, m.close_ms);
+    }
+    if (close_ms > 0) {
+        cfg.strategy.stop_quoting_at = close_ms - cfg.stop_before_close_ms;
+    }
+    cfg.strategy.order_prefix = "replay";
+
+    std::ofstream log_file(args.require("log"));
+    if (!log_file) {
+        throw std::runtime_error("cannot write " + args.require("log"));
+    }
+    log::EventLog event_log(log_file);
+    Strategy strategy(cfg.strategy);
+    FillSim sim(cfg.fill_sim, cfg.strategy.fees);
+    io::SessionReader reader(session_file);
+    io::ReplaySource source(reader, load_trades(args));
+    std::set<std::string> skipped;
+    std::size_t fills = 0;
+    Contracts volume = 0;
+    bool params_set = false;
+    TimeMs last_ts = 0;
+
+    // Logs an Output and hands its orders to the simulated exchange.
+    auto execute = [&](const Output& out, TimeMs ts) {
+        event_log.write(out);
+        for (const Action& a : out.actions) {
+            if (const auto* p = std::get_if<PlaceOrder>(&a)) {
+                sim.place(*p, ts);
+            } else {
+                sim.cancel(std::get<CancelOrder>(a), ts);
+            }
+        }
+    };
+    auto deliver = [&](const std::vector<ExecReport>& reports) {
+        for (const ExecReport& r : reports) {
+            if (r.kind == ExecKind::kFill) {
+                ++fills;
+                volume += r.size;
+            }
+            execute(strategy.on_exec(r), r.ts);
+        }
+    };
+
+    event_log.write({{"t", 0},
+                     {"kind", "run"},
+                     {"mode", "replay"},
+                     {"event", params.event},
+                     {"queue", cfg.fill_sim.queue == QueueModel::kFrontOfQueue ? "front_of_queue"
+                                                                               : "through_only"},
+                     {"latency_ms", cfg.fill_sim.latency_ms},
+                     {"params",
+                      {{"mean", params.mean},
+                       {"sigma", params.sigma},
+                       {"df", params.df ? nlohmann::json(*params.df) : nullptr},
+                       {"mean_se", params.mean_se}}}});
+
+    while (auto item = source.next()) {
+        const TimeMs ts = ts_of(item->event);
+        last_ts = std::max(last_ts, ts);
+        deliver(sim.advance(ts));
+        if (item->rung && !strategy.ladder().index_of(item->rung->market)) {
+            if (!admit_rung(*item->rung, skipped)) {
+                continue;
+            }
+            if (!params_set && item->rung->event != params.event) {
+                throw std::runtime_error("params are for " + params.event + ", the session is " +
+                                         item->rung->event);
+            }
+            execute(strategy.add_rung(ts, item->rung->market, item->rung->strike), ts);
+        }
+        if (!params_set) {
+            // The forecast is made before the open (as_of), so it is known
+            // from the first event on.
+            execute(strategy.on_params(ts, params), ts);
+            params_set = true;
+        }
+        if (const auto* t = std::get_if<Trade>(&item->event)) {
+            deliver(sim.on_trade(*t));
+        }
+        execute(strategy.on_market(item->event), ts);
+    }
+
+    // End of the recording: cancel what rests, let the cancels land, and
+    // settle what we hold if the results are known.
+    execute(strategy.kill(last_ts, "end of session"), last_ts);
+    deliver(sim.advance(std::numeric_limits<TimeMs>::max() / 2));
+    std::size_t settled = 0;
+    for (const auto& [market, pos] : strategy.inventory().positions()) {
+        auto it = markets.find(market);
+        if (it != markets.end() && (it->second.result == "yes" || it->second.result == "no")) {
+            execute(strategy.settle(last_ts, market, it->second.result == "yes"), last_ts);
+            ++settled;
+        }
+    }
+    const Inventory& inv = strategy.inventory();
+    std::cout << "replay " << params.event << ": " << fills << " fills, " << volume
+              << " contracts, fees " << dollars(inv.fees()) << ", ladder net " << inv.ladder_net()
+              << " contracts\n";
+    std::cout << (settled == inv.positions().size() ? "P&L after fees, settled: "
+                                                    : "P&L after fees, open positions marked "
+                                                      "to liquidation: ")
+              << dollars(strategy.pnl()) << "\n";
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
-        const mm::app::Args args(argc, argv, {"session", "trades", "episodes"}, {});
-        return run(args);
+        const mm::app::Args args(
+            argc, argv, {"session", "trades", "episodes", "params", "markets", "config", "log"},
+            {});
+        std::ifstream session(args.require("session"));
+        if (!session) {
+            throw std::runtime_error("cannot open " + args.require("session"));
+        }
+        return args.get("params") ? run_strategy(args, session) : run_consistency(args, session);
     } catch (const std::exception& e) {
         std::cerr << "mm_replay: " << e.what() << "\n";
         return 2;

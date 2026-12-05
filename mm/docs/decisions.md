@@ -169,3 +169,87 @@ first and worst edge, sizes, and gross and net crossable value.
 **Why.** "How often, how long, how big, and worth taking after fees?" is
 the question. A list of every event that saw a violation answers none of
 it directly.
+
+## D17. One `Strategy` object, driven by replay and live alike
+
+**What.** `core/strategy.h` takes events (books, params, execution reports,
+time) and returns an `Output`: actions (place, cancel) and log records. It
+never reads a clock, sends anything or writes a file. `mm_replay` feeds it a
+recording and a simulated exchange; `mm_live` feeds it the websocket and the
+REST client.
+**Why.** The backtest is only evidence if it runs the code that trades.
+Returning actions instead of calling an exchange also makes every decision
+testable as a value (`strategy_test.cpp`).
+**Rejected.** Callbacks into an exchange object: harder to test and to
+replay, and the CLAUDE.md rules out an exchange interface anyway.
+
+## D18. Quote width: base plus the fair value's sensitivity to the mean error
+
+**What.** half-spread = base (2c) + k x |P(K; mean + se) - P(K; mean - se)| / 2,
+capped (20c). `mean_se` comes from the params file.
+**Why.** "Width scales with model uncertainty" has to mean something per
+strike. A 1c error in the mean moves the at-the-money rung's fair value by
+tens of cents, and a deep wing's by nothing. This puts the width where the
+risk is.
+**Rejected.** Width proportional to sigma: the same on every rung. Width
+proportional to p(1-p): ignores how wrong the model might be.
+
+## D19. Inventory skew on two levels: the rung and the ladder
+
+**What.** reservation = fair - a x (position on this rung) - b x (net YES
+across the ladder).
+**Why.** Every rung is a bet that V is high, so a long on one rung is partly
+hedged by a short on another, and the ladder's net YES is the directional
+risk. The per-rung term still pushes each rung's own inventory back toward
+zero.
+**Rejected.** A delta-weighted net (each rung's dP/dmean). It is better in
+theory, but adds model dependence to the risk number and is harder to
+check by hand. Noted as a possible upgrade.
+
+## D20. Our quotes are made consistent by moving them away from the market
+
+**What.** After per-rung quoting: cap bids so they never rise with the
+strike (lower the harder rung's bid), floor asks so they never rise with the
+strike (raise the easier rung's ask), and keep every bid under every easier
+rung's ask. Never cross the visible book.
+**Why.** Any repair that moves a quote *toward* the market is a trade we
+did not decide to make. A randomized test (2,000 ladders with random fairs,
+inventories, stale rungs and books) checks that the result never shows a
+violation under `find_violations`.
+
+## D21. One order per side per rung; a replacement waits for the cancel ack
+
+**What.** The order manager keeps at most one active order per market and
+side. When a target moves at least `replace_threshold` (one tick), it
+cancels, and places the new order only after the cancel is acknowledged.
+Every order counts toward exposure until the exchange confirms it gone.
+**Why.** Placing before the cancel lands doubles our size at the exchange
+for a round trip, and makes the risk check count stale room. The cost is
+one round trip without a quote on that side.
+**Rejected.** Amend (Kalshi's V2 API has it). It can come later, since it is
+an I/O-layer optimisation. Cancel/replace is the simplest correct behaviour
+to verify first.
+
+## D22. Risk checks: worst case, every open order filled
+
+**What.** Per strike: |position + open same-side orders + this order| <= max.
+Ladder: |net YES + all open same-side orders + this order| <= max. Plus
+price range and tick, order size, stale book, kill flag, and the daily
+loss cap. P&L for the cap marks positions to liquidation value (a long at
+the bid, a short at the ask, or at 0/100c with no trusted book). Hitting
+the cap kills the strategy.
+**Why.** Limits that assume resting orders won't fill fail exactly when the
+market runs through them.
+
+## D23. Paper fills: at-or-through, with the queue model a switch
+
+See README, "Paper fills". Two bounds, both reported, instead of one
+number that hides the assumption.
+
+## D24. Money is integer ten-thousandths of a dollar; fees round up per fill
+
+**What.** P&L and fees are `Money` (int64, 1e-4 dollars). A paper fill pays
+`maker_fee(size, price)`, rounded up to the cent per fill.
+**Why.** Price x contracts is then Money with no conversion and no rounding.
+Rounding the fee per fill, not per day, matches the fee schedule's "per
+order" and errs high.

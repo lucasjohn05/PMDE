@@ -1,0 +1,33 @@
+{
+  "comment": "ladder-mm config. Prices and spreads in bps (100 = 1c); sizes in contracts. Unknown keys are errors.",
+  "series": "KXAAAGASD",
+  "quoter": {
+    "base_half_spread": 200,
+    "uncertainty_mult": 1.0,
+    "max_half_spread": 2000,
+    "skew_per_contract": 20,
+    "ladder_skew_per_contract": 5,
+    "size": 5,
+    "min_price": 100,
+    "max_price": 9900
+  },
+  "risk": {
+    "max_order_size": 5,
+    "max_position_per_strike": 25,
+    "max_net_exposure": 50,
+    "daily_loss_cap_dollars": 25,
+    "min_price": 100,
+    "max_price": 9900
+  },
+  "fees": {
+    "taker_rate_ppm": 70000,
+    "maker_rate_ppm": 17500,
+    "multiplier_ppm": 1000000
+  },
+  "fill_sim": {
+    "latency_ms": 250,
+    "queue": "front_of_queue"
+  },
+  "replace_threshold": 100,
+  "stop_before_close_ms": 300000
+}
