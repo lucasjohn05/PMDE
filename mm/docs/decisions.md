@@ -346,9 +346,9 @@ off the tick throws instead of rounding. Fees take hundredths and use a
 **Rejected.** Rounding fills to whole contracts: the error accumulates
 across orders and is unaccounted. Halting on a fractional fill: it would
 halt on four fills in ten.
-**Your call.** This bends the letter of the "integer contracts" rule to
-keep its point (exact integer accounting). Reverting it means refusing
-fractional fills, which Kalshi offers no way to do.
+**Approved (you, 2026-12-05).** This bends the letter of the "integer
+contracts" rule to keep its point, exact integer accounting. Orders stay
+whole contracts. Fills, positions, open sizes and P&L are hundredths.
 
 ## D31. Live: one queue, data bounded, control never dropped
 

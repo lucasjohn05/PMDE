@@ -59,6 +59,17 @@ us also filled whoever really traded.
 Fills are in hundredths of a contract, as Kalshi's are, so a fractional
 print fills us fractionally.
 
+## Fractional fills
+
+Kalshi fills fractions of a contract: 39% of the trades on KXAAAGASD-26DEC04
+(1,382 of 3,514) were for a fractional count such as 104.17, so a 5-contract
+order resting at the touch can fill 0.37 at a time. ladder-mm sends whole
+contracts but counts everything that comes back in hundredths of a
+contract (`SizeCenti`): fills, positions, open order sizes, risk checks,
+fees and P&L. Hundredths are still integers, and on the 1c tick price x
+hundredths is a whole number of 1e-4 dollars, so the accounting stays
+exact. The event log marks these fields `_centi` (decisions D30).
+
 ## Running a backtest
 
 ```
