@@ -135,3 +135,5 @@ IXWebSocket and GoogleTest fetched by CMake at pinned versions.
   the format of PMDE's recordings.
 - `docs/event-log.md`: the JSONL event log.
 - `docs/model-params.md`: the params file the gas model writes.
+- `docs/findings-26dec05.md`: the first ladder run end to end: no
+  inconsistencies, and what a backtest on baseline params shows.
