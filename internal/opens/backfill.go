@@ -168,7 +168,8 @@ type Backfill struct {
 	Logf func(format string, args ...any)
 
 	cutoff time.Time
-	files  map[string]map[string][]EventRecord // events file -> market -> its records; see events
+	files  map[string]map[string][]bookEvent // events file -> market -> its records; see events
+	save   func() error                      // writes backfill.jsonl from the rows so far; set by Run
 }
 
 // BackfillStats summarizes one Run.
@@ -218,23 +219,31 @@ func (b *Backfill) Run(ctx context.Context) (BackfillStats, error) {
 	for _, c := range captures {
 		captured[c.Market] = c
 	}
-	b.files = map[string]map[string][]EventRecord{}
+	b.files = map[string]map[string][]bookEvent{}
+	b.save = func() error {
+		out := make([]OpenRow, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, r)
+		}
+		slices.SortFunc(out, func(a, c OpenRow) int {
+			return cmp.Or(cmp.Compare(a.Series, c.Series), cmp.Compare(a.OpenMs, c.OpenMs), cmp.Compare(a.Market, c.Market))
+		})
+		stats.Rows = len(out)
+		return storage.WriteJSONL(filepath.Join(b.Dir, backfillFile), out)
+	}
 
 	runErr := b.run(ctx, rows, captured, &stats)
-
-	out := make([]OpenRow, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, r)
-	}
-	slices.SortFunc(out, func(a, c OpenRow) int {
-		return cmp.Or(cmp.Compare(a.Series, c.Series), cmp.Compare(a.OpenMs, c.OpenMs), cmp.Compare(a.Market, c.Market))
-	})
-	stats.Rows = len(out)
-	if err := storage.WriteJSONL(filepath.Join(b.Dir, backfillFile), out); err != nil {
+	if err := b.save(); err != nil {
 		return stats, errors.Join(runErr, err)
 	}
 	return stats, runErr
 }
+
+// checkpointEvery is how many markets the backfill builds between writes
+// of backfill.jsonl. A full run is hours of rate-limited requests, and a
+// process killed outright (the OOM killer, 2026-12-05) writes nothing at
+// the end.
+var checkpointEvery = 1000 // a var for the tests
 
 type candidate struct {
 	m      kalshi.Market
@@ -404,6 +413,11 @@ func (b *Backfill) run(ctx context.Context, rows map[string]OpenRow, captured ma
 		if (i+1)%100 == 0 {
 			b.logf("opens: backfilled %d of %d", i+1, len(cands))
 		}
+		if (i+1)%checkpointEvery == 0 && b.save != nil {
+			if err := b.save(); err != nil {
+				b.logf("opens: checkpoint of %s failed (the run goes on): %v", backfillFile, err)
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -432,7 +446,7 @@ func (b *Backfill) row(ctx context.Context, c candidate, hasCapture bool) (OpenR
 	end := m.Open.Add(horizon)
 
 	flowEnd := m.Open.Add(b.window(c.series)).UnixMilli()
-	var events []EventRecord
+	var events []bookEvent
 	var open opening
 	var captureQuote bool
 	if hasCapture {
@@ -592,17 +606,18 @@ func (b *Backfill) addVolume(ctx context.Context, row OpenRow, m kalshi.Market) 
 }
 
 // events returns the captured events of market m, in file order.
-func (b *Backfill) events(series string, m kalshi.Market) ([]EventRecord, error) {
+func (b *Backfill) events(series string, m kalshi.Market) ([]bookEvent, error) {
 	if !storage.SafeComponent(series) {
 		return nil, nil
 	}
 	path := filepath.Join(b.Dir, eventsDir, series, m.Open.UTC().Format("2006-01-02")+".jsonl")
 	byMarket, ok := b.files[path]
 	if !ok {
-		// Streamed into the map: a busy series' day is hundreds of MB.
-		byMarket = map[string][]EventRecord{}
+		// Streamed into the map, and only what the quote rules read: a
+		// busy series' day is a million records (see bookEvent).
+		byMarket = map[string][]bookEvent{}
 		err := storage.ScanJSONL(path, func(r EventRecord) error {
-			byMarket[r.Market] = append(byMarket[r.Market], r)
+			byMarket[r.Market] = append(byMarket[r.Market], toBookEvent(r))
 			return nil
 		})
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -639,8 +654,8 @@ func eventMs(r EventRecord) int64 {
 
 // twoSided reports whether a record's book has any bid and ask at all,
 // whatever their size: what the price impact reads.
-func twoSided(r EventRecord) bool {
-	return r.Stale == "" && r.Bid != nil && r.Ask != nil && *r.Bid < *r.Ask
+func twoSided(e bookEvent) bool {
+	return e.stale == fresh && e.bid != noSide && e.ask != noSide && e.bid < e.ask
 }
 
 // builtUnder reports whether the row was built under rule.
@@ -664,21 +679,21 @@ func (r OpenRow) meets(rule QuoteRule) bool {
 // impactFromEvents reads the mid in effect just before tradeMs and the
 // mid impactAfter later from a capture. ok is false unless the capture
 // covers both moments with a two-sided, trusted book.
-func impactFromEvents(events []EventRecord, tradeMs int64) (before, after int, ok bool) {
+func impactFromEvents(events []bookEvent, tradeMs int64) (before, after int, ok bool) {
 	if len(events) == 0 {
 		return 0, 0, false
 	}
-	if eventMs(events[len(events)-1]) < tradeMs {
+	if events[len(events)-1].ms < tradeMs {
 		return 0, 0, false // the trade is past the end of the record
 	}
 	// pre is the book just before the trade; post the book impactAfter
 	// later, which is the last event up to then (the trade's own book
 	// change at least, since the trade is inside the record).
 	afterMs := tradeMs + impactAfter.Milliseconds()
-	var pre, post *EventRecord
+	var pre, post *bookEvent
 	for i := range events {
 		r := &events[i]
-		t := eventMs(*r)
+		t := r.ms
 		if t < tradeMs {
 			pre = r
 		}
@@ -689,7 +704,7 @@ func impactFromEvents(events []EventRecord, tradeMs int64) (before, after int, o
 	if pre == nil || post == nil || !twoSided(*pre) || !twoSided(*post) {
 		return 0, 0, false
 	}
-	return mid(*pre.Bid, *pre.Ask), mid(*post.Bid, *post.Ask), true
+	return mid(int(pre.bid), int(pre.ask)), mid(int(post.bid), int(post.ask)), true
 }
 
 // impactFromCandles reads the mid before and after a trade from

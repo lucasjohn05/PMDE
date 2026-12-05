@@ -57,29 +57,30 @@ func newQuoteBook() *quoteBook {
 	return &quoteBook{yes: map[int]int64{}, no: map[int]int64{}}
 }
 
-func (b *quoteBook) apply(r EventRecord) {
-	switch r.Type {
-	case "snapshot":
+func (b *quoteBook) apply(e bookEvent) {
+	switch e.kind {
+	case kindSnapshot:
 		clear(b.yes)
 		clear(b.no)
-		for _, l := range r.Yes {
+		for _, l := range e.snap.yes {
 			b.yes[int(l[0])] = l[1]
 		}
-		for _, l := range r.No {
+		for _, l := range e.snap.no {
 			b.no[int(l[0])] = l[1]
 		}
-	case "delta":
-		if r.Price == nil || r.Delta == nil {
+	case kindDelta:
+		if !e.hasDelta {
 			return
 		}
 		side := b.yes
-		if r.Side == "no" {
+		if e.onNo {
 			side = b.no
 		}
-		if n := side[*r.Price] + *r.Delta; n > 0 {
-			side[*r.Price] = n
+		p := int(e.price)
+		if n := side[p] + e.delta; n > 0 {
+			side[p] = n
 		} else {
-			delete(side, *r.Price)
+			delete(side, p)
 		}
 	}
 }
@@ -127,20 +128,20 @@ type opening struct {
 // first there was. Records must be in file order.
 //
 // After the quote it follows the two opening levels until flowEndMs.
-func openingFromEvents(events []EventRecord, rule QuoteRule, flowEndMs int64) (o opening, ok bool) {
+func openingFromEvents(events []bookEvent, rule QuoteRule, flowEndMs int64) (o opening, ok bool) {
 	b := newQuoteBook()
 	i := 0
 	for ; i < len(events); i++ {
 		r := events[i]
-		if r.Stale != "" && r.Stale != "unsynced" {
+		if r.stale == broken {
 			return opening{}, false
 		}
 		b.apply(r)
-		if r.Stale != "" {
+		if r.stale != fresh {
 			continue
 		}
 		if bid, ask, bidSz, askSz, have := b.best(rule.MinSizeCenti); have && rule.Meets(bid, ask, bidSz, askSz) {
-			o.quote, ok = quote{ms: eventMs(r), bid: bid, ask: ask, bidSz: bidSz, askSz: askSz}, true
+			o.quote, ok = quote{ms: r.ms, bid: bid, ask: ask, bidSz: bidSz, askSz: askSz}, true
 			break
 		}
 	}
@@ -151,10 +152,10 @@ func openingFromEvents(events []EventRecord, rule QuoteRule, flowEndMs int64) (o
 	o.flowOK = true
 	for i++; i < len(events); i++ {
 		r := events[i]
-		if eventMs(r) > flowEndMs {
+		if r.ms > flowEndMs {
 			break
 		}
-		if r.Stale != "" || r.Type != "delta" {
+		if r.stale != fresh || r.kind != kindDelta {
 			o.flowOK = false // a hole: what left the book in it is unknown
 			break
 		}

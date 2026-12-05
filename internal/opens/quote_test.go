@@ -60,7 +60,7 @@ func TestOpeningUnderTheRule(t *testing.T) {
 		delta(7, 4000, "yes", 4000, 15),
 		delta(8, 4100, "no", 5200, 15),
 	})
-	q, ok := openingFromEvents(events, DefaultQuoteRule(), math.MaxInt64)
+	q, ok := openingFromEvents(bookEvents(events), DefaultQuoteRule(), math.MaxInt64)
 	if !ok || q.bid != 4000 || q.ask != 4800 || q.bidSz != 2000 || q.askSz != 2000 || q.ms != bfOpen.UnixMilli()+4100 {
 		t.Errorf("opening %+v, %v; want 40/48c, 20 a side, at +4.1s", q, ok)
 	}
@@ -69,11 +69,11 @@ func TestOpeningUnderTheRule(t *testing.T) {
 		t.Errorf("fixture: best bid %d, want the 45c half contract", b)
 	}
 	// Under a looser rule the stub is the quote.
-	if q, ok := openingFromEvents(events, anyQuote, math.MaxInt64); !ok || q.bid != 100 || q.ask != 9900 {
+	if q, ok := openingFromEvents(bookEvents(events), anyQuote, math.MaxInt64); !ok || q.bid != 100 || q.ask != 9900 {
 		t.Errorf("anyQuote opening %+v, %v; want the stub", q, ok)
 	}
 	// A book never meeting the rule has none.
-	if _, ok := openingFromEvents(events[:6], DefaultQuoteRule(), math.MaxInt64); ok {
+	if _, ok := openingFromEvents(bookEvents(events[:6]), DefaultQuoteRule(), math.MaxInt64); ok {
 		t.Errorf("an opening from stubs and 5-lots")
 	}
 }
@@ -210,7 +210,7 @@ func TestFlowOfTheOpeningQuote(t *testing.T) {
 		delta(7, 3000, "yes", 3900, 500),  // a new level: not the quote
 		delta(8, 90000, "yes", 4000, -70), // after the window
 	})
-	o, ok := openingFromEvents(events, DefaultQuoteRule(), bfOpen.Add(time.Minute).UnixMilli())
+	o, ok := openingFromEvents(bookEvents(events), DefaultQuoteRule(), bfOpen.Add(time.Minute).UnixMilli())
 	if !ok || !o.flowOK || o.bid != 4000 || o.ask != 4500 || o.bidGone != 3000 || o.askGone != 10000 {
 		t.Fatalf("opening %+v, %v", o, ok)
 	}
@@ -229,7 +229,7 @@ func TestFlowOfTheOpeningQuote(t *testing.T) {
 
 	// A hole in the window: the flow is not known.
 	holed := append(slices.Clone(events[:4]), EventRecord{Type: "stale", RecvMs: bfOpen.UnixMilli() + 1500, Stale: "seq_gap"})
-	if o, ok := openingFromEvents(holed, DefaultQuoteRule(), bfOpen.Add(time.Minute).UnixMilli()); !ok || o.flowOK {
+	if o, ok := openingFromEvents(bookEvents(holed), DefaultQuoteRule(), bfOpen.Add(time.Minute).UnixMilli()); !ok || o.flowOK {
 		t.Errorf("hole after the quote: %+v, %v", o, ok)
 	}
 }

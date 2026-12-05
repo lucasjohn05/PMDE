@@ -434,7 +434,7 @@ func (c *Capturer) watchNewSeries(r *rungState, rec EventRecord, s NewSeriesReco
 	if r.book == nil {
 		r.book = newQuoteBook()
 	}
-	r.book.apply(rec)
+	r.book.apply(toBookEvent(rec))
 	if rec.Stale != "" {
 		return false
 	}

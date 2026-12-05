@@ -26,12 +26,17 @@ type backfillFake struct {
 	candles  map[string]string // ticker -> response body (live shape)
 	trades   map[string]string // ticker -> response body
 	requests []string
+	// onRequest, if set, sees every request's path before it is answered.
+	onRequest func(path string)
 }
 
 func (f *backfillFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, r.URL.Path)
+	if f.onRequest != nil {
+		f.onRequest(r.URL.Path)
+	}
 	q := r.URL.Query()
 	list := func(tickers []string, historical bool) {
 		var objs []string
@@ -220,7 +225,7 @@ func withTop(events []EventRecord) []EventRecord {
 		if r.Stale != "" || r.Type == "stale" {
 			continue
 		}
-		b.apply(r)
+		b.apply(toBookEvent(r))
 		if bid, ask, bs, as, ok := b.best(1); ok {
 			events[i].Bid, events[i].BidSz, events[i].Ask, events[i].AskSz = intp(bid), int64p(bs), intp(ask), int64p(as)
 		}
@@ -483,4 +488,35 @@ func deref(p *int64) any {
 		return nil
 	}
 	return *p
+}
+
+// A run killed outright keeps what it checkpointed: backfill.jsonl is
+// rewritten every checkpointEvery markets, not only at the end.
+func TestBackfillCheckpoints(t *testing.T) {
+	defer func(n int) { checkpointEvery = n }(checkpointEvery)
+	checkpointEvery = 1
+	fake := &backfillFake{
+		markets: map[string]string{
+			"S-D1-T66": settledJSON("S-D1-T66", "S-D1", "no", "0.0000", 66, bfOpen, bfOpen.Add(45*time.Hour)),
+			"S-D1-T60": settledJSON("S-D1-T60", "S-D1", "yes", "1.0000", 60, bfOpen, bfOpen.Add(45*time.Hour)),
+		},
+		settled: map[string][]string{"S": {"S-D1-T66", "S-D1-T60"}},
+	}
+	b := newBackfill(t, fake, "S")
+	seen := map[int]bool{} // rows on disk, as each request arrives
+	fake.onRequest = func(string) {
+		rows, err := storage.ReadJSONL[OpenRow](filepath.Join(b.Dir, backfillFile))
+		if err == nil {
+			seen[len(rows)] = true
+		}
+	}
+	if _, err := b.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !seen[1] {
+		t.Errorf("no checkpoint with the first market's row before the second was fetched (rows seen: %v)", seen)
+	}
+	if rows := rowsByMarket(t, b.Dir); len(rows) != 2 {
+		t.Errorf("final file: %d rows, want 2", len(rows))
+	}
 }
