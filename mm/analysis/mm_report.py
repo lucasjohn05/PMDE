@@ -77,7 +77,7 @@ class Run:
         for r in records:
             if r["kind"] == "settle":
                 self.results.setdefault(r["market"], r["result"])
-        times = [r["t"] for r in records if r["kind"] != "run"]
+        times = [r["t"] for r in records if r["kind"] not in ("run", "exit")]
         self.start_ms = min(times, default=0)
         self.end_ms = max(times, default=0)
         # market -> ([t], [mid or None]); None while the book is untrusted

@@ -87,6 +87,8 @@ json to_json(const LogRecord& rec) {
                 j["kind"] = "risk_reject";
                 j["reason"] = to_string(r.reason);
                 return j;
+            } else if constexpr (std::is_same_v<T, HaltLog>) {
+                return {{"t", r.ts}, {"kind", r.halted ? "halt" : "resume"}, {"reason", r.reason}};
             } else if constexpr (std::is_same_v<T, KillLog>) {
                 return {{"t", r.ts}, {"kind", "kill"}, {"reason", r.reason}};
             } else if constexpr (std::is_same_v<T, SettleLog>) {

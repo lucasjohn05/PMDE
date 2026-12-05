@@ -8,6 +8,9 @@ market's sizes, and our fills and positions, because Kalshi fills
 fractions even of whole-contract orders. Money ends in `_e4`
 (ten-thousandths of a dollar).
 
+In `mm_live`, `t` is local time plus the offset to Kalshi's clock seen in
+the latest market data. The `run` and `exit` lines are local time.
+
 | kind | when | fields |
 |---|---|---|
 | `run` | first line | `mode` (replay/live/dry_run), `event`, `queue`, `latency_ms`, `params` |
@@ -21,6 +24,13 @@ fractions even of whole-contract orders. Money ends in `_e4`
 | `fill` | some of our order traded | `client_id`, `market`, `side`, `price`, `size_centi`, `maker`, `fee_e4`, `position_after_centi` |
 | `risk_reject` | an order failed the pre-send check and was not sent | `market`, `side`, `price`, `size`, `reason` (killed, stale_book, price, size, strike_position, net_exposure, daily_loss) |
 | `kill` | stopped quoting for good | `reason` |
+| `halt` / `resume` | live: quoting paused (everything cancelled) or restarted | `reason` (halt) |
+| `run` | first line | `mode` (replay, dry_run, live), `event`, `queue`, `latency_ms`, `params`; mm_live adds `env`, `markets`, `order_prefix`, `close` |
+| `feed` | mm_live: a websocket feed connected or was lost | `feed` (market, user), `up`, `reason`, `drops` |
+| `reconcile` | live: REST positions compared with the inventory | `ok`; on a mismatch `market`, `ours_centi`, `exchange_centi`; on failure `error` |
+| `orphan` | live: a resting order of ours the strategy did not know, being cancelled | `client_id`, `market` |
+| `sender_fatal` | live: an order's outcome is unknown (the strategy kills) | `reason` |
+| `exit` | mm_live's last line | `pnl_e4`, `fees_e4`, `open_orders`, `market_drops` |
 | `settle` | a market settled | `market`, `result`, `position_centi` |
 | `violation` | a ladder inconsistency ended | as in `core/consistency.h`: `easy_market`, `hard_market`, `start_ms`, `end_ms`, `duration_ms`, `max_edge_bps`, `max_top_size_centi`, `max_crossable_size_centi`, `max_crossable_gross_e4`, `max_crossable_net_e4`, ... |
 

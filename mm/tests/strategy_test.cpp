@@ -129,6 +129,26 @@ TEST(Strategy, KillCancelsEverythingAndStopsQuoting) {
     EXPECT_TRUE(r.s.killed());
 }
 
+TEST(Strategy, HaltCancelsEverythingAndResumeRequotes) {
+    Rig r;
+    r.s.on_params(10, params(3.4825));
+    Output o = r.s.halt(20, "user feed down");
+    EXPECT_EQ(actions_of<CancelOrder>(o).size(), 4u);
+    ASSERT_EQ(logs_of<HaltLog>(o).size(), 1u);
+    EXPECT_TRUE(logs_of<HaltLog>(o)[0].halted);
+    EXPECT_TRUE(r.s.halt(21, "again").logs.empty()) << "halting twice does nothing";
+    // Nothing is placed while halted, even after the cancels land.
+    Output acks;
+    for (const auto& c : actions_of<CancelOrder>(o)) {
+        acks.append(r.s.on_exec(exec_report(ExecKind::kCancelAck, c.client_id, c.market, 30)));
+    }
+    EXPECT_TRUE(actions_of<PlaceOrder>(acks).empty());
+    o = r.s.resume(40);
+    EXPECT_EQ(actions_of<PlaceOrder>(o).size(), 4u);
+    EXPECT_FALSE(r.s.halted());
+    EXPECT_FALSE(r.s.killed());
+}
+
 TEST(Strategy, StopsQuotingBeforeTheClose) {
     StrategyConfig cfg;
     cfg.stop_quoting_at = 1000;

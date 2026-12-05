@@ -349,3 +349,113 @@ halt on four fills in ten.
 **Your call.** This bends the letter of the "integer contracts" rule to
 keep its point (exact integer accounting). Reverting it means refusing
 fractional fills, which Kalshi offers no way to do.
+
+## D31. Live: one queue, data bounded, control never dropped
+
+**What.** Every I/O thread feeds the strategy thread through one
+`BoundedQueue<LiveEvent>`. Market data goes in with `try_push`: when the
+queue is full, the I/O thread drops the message, counts it, and marks
+every book on that connection stale (`BookStale` per market). It then
+ignores the rest of the session and reconnects, and the new session starts
+with a snapshot per market. Stale markers, feed status, our fills and
+order updates, and sender reports go in with `push_control`, which never
+fails. All items share one FIFO, so a stale marker lands after the data it
+invalidates and before the snapshot that repairs it.
+**Why.** This is CLAUDE.md's rule: the reader never blocks, and a book is
+never used with a missing delta. Kalshi's book seq is per subscription,
+shared by every market on it, so losing one message breaks them all. A
+lost fill would make the inventory wrong, which is worse than a stale
+book, so fills are never dropped. They are bounded by our own trading.
+**Rejected.** Per-market resync (seq is shared, so a gap cannot be
+attributed to a market). Separate queues for data and control (the
+strategy would have to merge them, and could apply a snapshot before the
+stale marker meant for the data before it).
+
+## D32. The websocket session is owned by a supervisor thread, not IXWebSocket's reconnect
+
+**What.** `io/kalshi_ws` disables IXWebSocket's automatic reconnection. A
+supervisor thread dials with freshly signed headers, sends the subscribe
+on every open, and ends a session on a close, an error, a `resync()`
+request from the feed (seq gap, drop, bad message, snapshot timeout) or
+30 s without receiving anything (Kalshi pings after 10 s of silence).
+Then it reports `on_lost` and dials again after a jittered backoff from
+1 s to 30 s. The backoff resets after a session that lasted a minute.
+`stop()` joins IXWebSocket's thread before returning, so no callback
+outlives it.
+**Why.** Kalshi's handshake signature covers a timestamp, and IXWebSocket
+reuses the first headers on every reconnect. Making the session explicit
+also gives the feed one place to learn that a session ended.
+**Rejected.** IXWebSocket's reconnect with a long-lived signature (it
+would fail once the timestamp is stale).
+
+## D33. The order sender is its own thread, and an unknown outcome kills
+
+**What.** Live orders go through `io/order_sender`, a thread with its own
+REST client that sends in order, waits for Kalshi's write rate limit
+(token bucket: 100 tokens/s, 10 per create, 2 per cancel, Kalshi's Basic
+tier), and reports each outcome to the strategy thread. A refused create
+(4xx) is a reject. A timeout, transport error or 5xx on a create means the
+order may or may not rest. The sender then reports `SenderFatal`, and the
+strategy kills, cancelling everything it knows. A resting order of ours
+the strategy does not know (seen on `user_orders`) is cancelled as an
+orphan. A failed cancel leaves the order counted, and the strategy sends
+the cancel again. On stop, queued cancels are sent and queued creates are
+dropped.
+**Why.** REST calls take tens of milliseconds and must not block the
+strategy thread or the market data. An order the strategy does not know
+about is outside the risk limits, so it gets the strongest response.
+**Rejected.** Retrying a failed create (it could double the order).
+Querying the order by client id after a timeout: it would be the more
+graceful path, but it is not built or tested yet (Q13).
+
+## D34. Live trading starts halted and requires positions to reconcile
+
+**What.** `Strategy::halt`/`resume` stop and restart quoting without
+killing. Live, `mm_live` refuses to start unless the event has no
+positions and no resting orders of ours. It starts halted, and resumes
+only once the fill feed is up and REST positions equal the inventory
+(zero). Whenever the fill feed goes down it halts, cancelling everything,
+and on reconnect it compares positions again: equal resumes, different
+kills. In a dry run there is no fill feed and no halt.
+**Why.** While the fill feed is down we cannot see fills, so risk limits
+computed from the inventory are wrong. Quoting must stop until the
+inventory is known to be right. Comparing positions, and not replaying
+missed fills, is a check that needs no fill history.
+**Rejected.** Starting from existing positions (the P&L basis and fees
+would be unknown). Resuming without a check.
+
+## D35. The dry run paper-trades on live data with the backtest's fill model
+
+**What.** `mm_live --dry-run`, the default, builds a read-only REST client
+and no order sender. Orders go to `core/fill_sim`, as in `mm_replay`, and
+live trades fill them. Its event log has the same format, and
+`analysis/mm_report.py` reads it unchanged. The websocket still needs
+credentials: Kalshi's websocket requires a signed connection.
+**Why.** "Logs what it would send" is more useful when it also says what
+would have filled. A dry-run day then tests the same core, the same feed
+handling and the same report as a live day.
+**Rejected.** A dry run that only logs orders: it says nothing about
+fills, P&L or the risk limits being reached.
+
+## D36. The kill switch is checked on the strategy thread every 100 ms
+
+**What.** The kill file (default `./KILL`) is checked on every tick, as is
+a flag set by SIGINT/SIGTERM. So are the market's close and the daily loss
+cap, which core/risk checks on every order. A kill cancels everything and
+stops quoting for good. `mm_live` then waits up to 10 s for the cancels to
+be confirmed, and exits 3 if any is not.
+**Why.** A file works from any shell or cron without signals. Both paths
+end in the same `Strategy::kill`, so they cannot differ.
+
+## D37. The websocket handshake sends Origin: https://host
+
+**What.** `KalshiWs` always sends an `Origin` header derived from the URL
+(`wss://h/p` becomes `https://h`, see `origin_of`).
+**Why.** IXWebSocket otherwise sends `Origin: wss://h:443`, and Kalshi
+answers that handshake with 403. Found on the first live dry run,
+2026-12-05: every dial failed. Reproduced with curl and the same signature:
+101 with no Origin or with `https://h`, 403 with `wss://h:443`. Signed
+REST with the same key worked throughout. Go's websocket client, which
+PMDE uses, sends no Origin, which is why PMDE never hit it.
+**Rejected.** Patching IXWebSocket (a fork to maintain for one header).
+

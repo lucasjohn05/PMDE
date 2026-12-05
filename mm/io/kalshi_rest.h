@@ -70,6 +70,13 @@ struct OrderAccepted {
     SizeCenti remaining = 0;
 };
 
+// One of our resting orders, from GET /portfolio/orders.
+struct RestingOrder {
+    std::string order_id;
+    std::string client_order_id;
+    std::string market;
+};
+
 struct CancelAccepted {
     std::string order_id;
     std::string client_order_id;
@@ -94,6 +101,8 @@ class KalshiRest {
     // Authenticated, read-only.
     Balance balance();
     std::vector<MarketPosition> positions();  // non-zero positions only
+    // Our resting orders on an event (status=resting, event_ticker=).
+    std::vector<RestingOrder> resting_orders(const std::string& event_ticker);
 
     // Authenticated, orders. Throw std::logic_error on a read-only client
     // and std::invalid_argument on an order that fails local validation,

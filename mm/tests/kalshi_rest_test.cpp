@@ -67,6 +67,24 @@ TEST(KalshiRest, PositionsFollowTheCursorAndSignWithoutTheQuery) {
     rig.expect_signed(seen[1]);
 }
 
+TEST(KalshiRest, RestingOrdersOnAnEvent) {
+    RestRig rig;
+    rig.kalshi.route("GET /trade-api/v2/portfolio/orders", 200,
+                     R"({"orders": [{"order_id": "o1", "client_order_id": "mm1-1",
+                                     "ticker": "G-3.480", "status": "resting"}],
+                         "cursor": ""})");
+    const auto o = rig.client().resting_orders("G");
+    ASSERT_EQ(o.size(), 1u);
+    EXPECT_EQ(o[0].order_id, "o1");
+    EXPECT_EQ(o[0].client_order_id, "mm1-1");
+    EXPECT_EQ(o[0].market, "G-3.480");
+    const auto seen = rig.kalshi.seen();
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_EQ(seen[0].uri,
+              "/trade-api/v2/portfolio/orders?status=resting&limit=1000&event_ticker=G");
+    rig.expect_signed(seen[0]);
+}
+
 TEST(KalshiRest, EventMarketsArePublic) {
     RestRig rig;
     rig.kalshi.route("GET /trade-api/v2/markets", 200, R"({"markets": [

@@ -106,6 +106,28 @@ Output Strategy::kill(TimeMs ts, const std::string& reason) {
     return out;
 }
 
+Output Strategy::halt(TimeMs ts, const std::string& reason) {
+    Output out;
+    if (halted_) {
+        return out;
+    }
+    halted_ = true;
+    out.logs.push_back(HaltLog{ts, true, reason});
+    out.append(requote(ts));
+    return out;
+}
+
+Output Strategy::resume(TimeMs ts) {
+    Output out;
+    if (!halted_) {
+        return out;
+    }
+    halted_ = false;
+    out.logs.push_back(HaltLog{ts, false, ""});
+    out.append(requote(ts));
+    return out;
+}
+
 Output Strategy::settle(TimeMs ts, const std::string& market, bool yes) {
     Output out;
     const SizeCenti pos = inventory_.position(market).yes_centi;
@@ -187,7 +209,8 @@ Output Strategy::requote(TimeMs ts) {
         return kill(ts, "daily loss cap");
     }
     const auto& rungs = ladder_.rungs();
-    const bool quoting = params_ && !killed_ && !stopped_ && fairs_.size() == rungs.size();
+    const bool quoting =
+        params_ && !killed_ && !halted_ && !stopped_ && fairs_.size() == rungs.size();
     std::vector<TargetQuote> targets(rungs.size());
     if (quoting) {
         std::vector<SizeCenti> positions;

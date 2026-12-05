@@ -181,6 +181,24 @@ std::vector<MarketPosition> KalshiRest::positions() {
     return out;
 }
 
+std::vector<RestingOrder> KalshiRest::resting_orders(const std::string& event_ticker) {
+    std::vector<RestingOrder> out;
+    std::string cursor;
+    do {
+        std::string q =
+            "/portfolio/orders?status=resting&limit=1000&event_ticker=" + url_encode(event_ticker);
+        if (!cursor.empty()) {
+            q += "&cursor=" + url_encode(cursor);
+        }
+        const json page = call("GET", q, true);
+        for (const json& o : page.value("orders", json::array())) {
+            out.push_back({str(o, "order_id"), str(o, "client_order_id"), str(o, "ticker")});
+        }
+        cursor = str(page, "cursor");
+    } while (!cursor.empty());
+    return out;
+}
+
 json KalshiRest::order_body(const PlaceOrder& o) {
     return {{"ticker", o.market},
             {"client_order_id", o.client_id},

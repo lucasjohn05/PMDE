@@ -2,12 +2,17 @@ add_executable(mm_tests
     book_test.cpp
     config_test.cpp
     consistency_test.cpp
+    feeds_test.cpp
     fees_test.cpp
     fill_sim_test.cpp
     kalshi_auth_test.cpp
     kalshi_rest_test.cpp
+    kalshi_ws_parse_test.cpp
+    kalshi_ws_test.cpp
     ladder_model_test.cpp
     ladder_test.cpp
+    live_loop_test.cpp
+    order_sender_test.cpp
     quoter_test.cpp
     replay_reader_test.cpp
     rfc3339_test.cpp
@@ -16,7 +21,7 @@ add_executable(mm_tests
     strike_test.cpp
     types_test.cpp
 )
-target_link_libraries(mm_tests PRIVATE mm_core mm_io mm_log ixwebsocket GTest::gtest_main)
+target_link_libraries(mm_tests PRIVATE mm_core mm_io mm_log mm_app ixwebsocket GTest::gtest_main)
 target_compile_definitions(mm_tests PRIVATE MM_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
                                             MM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 mm_strict(mm_tests)

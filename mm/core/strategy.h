@@ -75,6 +75,11 @@ struct KillLog {
     TimeMs ts;
     std::string reason;
 };
+struct HaltLog {  // quoting paused (halted) or resumed
+    TimeMs ts;
+    bool halted;
+    std::string reason;
+};
 struct SettleLog {
     TimeMs ts;
     std::string market;
@@ -86,7 +91,7 @@ struct ViolationLog {
 };
 
 using LogRecord = std::variant<FairLog, TopLog, QuoteLog, PlaceLog, CancelLog, ExecLog,
-                               RiskRejectLog, KillLog, SettleLog, ViolationLog>;
+                               RiskRejectLog, KillLog, HaltLog, SettleLog, ViolationLog>;
 
 struct Output {
     std::vector<Action> actions;
@@ -122,6 +127,13 @@ class Strategy {
     // daily loss cap, or the end of the session.
     Output kill(TimeMs ts, const std::string& reason);
 
+    // Pauses quoting: cancels everything and places nothing until resume.
+    // Unlike kill it is temporary: mm_live halts while it cannot see its
+    // fills (the user feed is down) and resumes once positions reconcile.
+    Output halt(TimeMs ts, const std::string& reason);
+    Output resume(TimeMs ts);
+    bool halted() const { return halted_; }
+
     Output settle(TimeMs ts, const std::string& market, bool yes);
 
     const Ladder& ladder() const { return ladder_; }
@@ -154,6 +166,7 @@ class Strategy {
     std::map<std::pair<std::string, Side>, RiskReject>
         last_reject_;  // logged once per run of rejects
     bool killed_ = false;
+    bool halted_ = false;
     bool stopped_ = false;
     TimeMs last_ts_ = 0;
 };

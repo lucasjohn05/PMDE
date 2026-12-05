@@ -105,5 +105,38 @@ for public and signed requests (PMDE's websocket auth). The docs now list
 `external-api.kalshi.com/trade-api/v2`.
 **Assumption.** Keep `api.elections.kalshi.com`, the host that is proven
 to work. `kalshi_check` read the 26DEC05 markets from it on 2026-12-05.
+The websocket uses `wss://external-api-ws.kalshi.com/trade-api/ws/v2`,
+the docs' host and the one PMDE records from.
 **To settle.** Ask Kalshi support whether the elections host is being
-retired.
+retired, and move REST to `external-api.kalshi.com` if it is.
+
+### Q11. Rungs added during a live session
+
+Kalshi adds rungs during the day (Q7). `mm_live` reads the event's
+markets at start and subscribes to those only.
+**Assumption.** A rung added later is not quoted in that session.
+Restarting `mm_live` picks it up. Fewer rungs is the safe direction: it
+can only leave edge untaken.
+**To settle.** Measure how often a late rung would have been worth
+quoting, then add a periodic market refresh.
+
+### Q12. Cancel of an order that is no longer resting
+
+The docs give `DELETE /portfolio/events/orders/{id}` but do not say what
+it returns for an order that already filled or was cancelled.
+**Assumption.** A 404 means nothing rests under that id, so it is treated
+as a confirmed cancel. A fill that raced the cancel still arrives on the
+fill feed and is counted. Any other error is a failed cancel, and the
+cancel is sent again.
+**To settle.** The first live cancel of a filled order.
+
+### Q13. Unknown outcome of a create
+
+A create that times out or returns 5xx may or may not have placed the
+order. The docs do not say whether `client_order_id` makes a retry
+idempotent.
+**Assumption.** The strategy kills (D33). Any order that did rest shows
+up on `user_orders` and is cancelled as an orphan.
+**To settle.** Whether a duplicate `client_order_id` is refused. If it is,
+a timed-out create can be retried safely instead of killing.
+

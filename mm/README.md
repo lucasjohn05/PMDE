@@ -58,8 +58,13 @@ print fills us fractionally.
 python -m analysis.fetch_trades KXAAAGASD-26DEC05 --out data/     # trades + markets
 python -m analysis.baseline_params KXAAAGASD-26DEC05 --out data/  # until the gas model writes params
 for q in front_of_queue through_only; do
-  build/app/mm_replay --session KXAAAGASD-26DEC05.jsonl       --params data/KXAAAGASD-26DEC05.params.json       --trades data/KXAAAGASD-26DEC05.trades.jsonl       --markets data/KXAAAGASD-26DEC05.markets.json       --config config/ladder-mm.json --queue $q --log data/events.$q.jsonl
-  python -m analysis.mm_report data/events.$q.jsonl       --markets data/KXAAAGASD-26DEC05.markets.json --out data/report.$q
+  build/app/mm_replay --session KXAAAGASD-26DEC05.jsonl \
+      --params data/KXAAAGASD-26DEC05.params.json \
+      --trades data/KXAAAGASD-26DEC05.trades.jsonl \
+      --markets data/KXAAAGASD-26DEC05.markets.json \
+      --config config/ladder-mm.json --queue $q --log data/events.$q.jsonl
+  python -m analysis.mm_report data/events.$q.jsonl \
+      --markets data/KXAAAGASD-26DEC05.markets.json --out data/report.$q
 done
 ```
 
@@ -80,6 +85,28 @@ build/app/kalshi_check --event KXAAAGASD-26DEC05
 
 This prints the event's markets, your balance and your open positions. Its
 REST client is read-only by construction and cannot send an order.
+
+## Running live (dry run by default)
+
+```
+export KALSHI_KEY_ID=... KALSHI_KEY_PATH=/path/to/kalshi.pem
+build/app/mm_live --params data/KXAAAGASD-26DEC06.params.json \
+      --config config/ladder-mm.json --log data/live.26DEC06.jsonl
+```
+
+This is a dry run: nothing is sent. Orders go to the paper-fill model,
+filled by live trades, and the log reads with `analysis/mm_report.py`
+like a backtest's. `--live` sends real orders; it refuses to start if the
+event has open positions or resting orders. It quotes only once our fill
+feed is connected and positions reconcile with Kalshi's, and halts
+whenever that feed drops (decisions D31 to D36).
+
+Stopping: `touch KILL` (or `--kill-file PATH`), Ctrl-C, or SIGTERM. Each
+cancels every order and exits after the cancels are confirmed (exit 3 if
+some were not within 10 s: check the website). It also stops by itself at
+the daily loss cap, at the market's close, and if it ever loses track of
+an order. Risk limits are in `config/ladder-mm.json` and are checked
+before every order (`core/risk.h`).
 
 ## Build and test
 
