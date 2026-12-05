@@ -14,14 +14,29 @@ class BaselineParamsTest(unittest.TestCase):
         values = [3.5300, 3.5200, 3.5150, 3.5000, 3.4900, 3.4850, 3.4812]
         history = [(d0 + dt.timedelta(days=i), v, f"2026-12-0{i + 1}T12:06:00Z")
                    for i, v in enumerate(values)]
-        p = bp.params_for("KXAAAGASD-26DEC08", history)
+        p = bp.params_for("KXAAAGASD-26DEC08", history, [3.48, 3.47, 3.49])
         # Last 3 changes: -0.01, -0.005, -0.0038 -> drift -0.006267.
-        self.assertAlmostEqual(p["mean"], round(3.4812 - 0.0188 / 3, 4))
+        loc = 3.4812 - 0.0188 / 3
+        self.assertAlmostEqual(p["inputs"]["location"], loc, places=6)
         self.assertEqual(p["as_of"], "2026-12-07T12:06:00Z")
         errors = bp.drift_forecast_errors(values)
         self.assertEqual(len(errors), 3)
-        self.assertAlmostEqual(p["sigma"], round(sorted(abs(e) for e in errors)[1] / bp.T4_MEDIAN_ABS, 6))
-        self.assertAlmostEqual(p["mean_se"], p["sigma"] / 2, places=5)
+        scale = sorted(abs(e) for e in errors)[1] / bp.T4_MEDIAN_ABS
+        self.assertAlmostEqual(p["inputs"]["scale"], scale, places=6)
+        self.assertEqual([s["strike"] for s in p["strikes"]], [3.47, 3.48, 3.49])
+        self.assertAlmostEqual(p["strikes"][1]["c"], -0.12)
+        self.assertAlmostEqual(p["strikes"][1]["p_above"], bp.p_above(3.48, loc, scale))
+        self.assertEqual(p["fitted_range"], {"lo_c": -1.12, "hi_c": 0.88})
+        self.assertEqual(p["calibration_error"], [{"c": 0.0, "mae": 0.02}])
+        self.assertIn("not measured", p["source"])
+
+    def test_t4(self):
+        self.assertAlmostEqual(bp.t4_cdf(0), 0.5)
+        self.assertAlmostEqual(bp.t4_cdf(2.776445), 0.975, places=5)  # t(4) 97.5% point
+        self.assertAlmostEqual(bp.t4_cdf(-2.776445), 0.025, places=5)
+        self.assertAlmostEqual(bp.t4_cdf(bp.T4_MEDIAN_ABS), 0.75, places=6)
+        # A value exactly on the strike settles No: P(above) is below a half.
+        self.assertLess(bp.p_above(3.48, 3.48, 0.004), 0.5)
 
     def test_gaps_and_tail(self):
         d0 = dt.date(2026, 12, 1)
@@ -32,7 +47,7 @@ class BaselineParamsTest(unittest.TestCase):
         d0 = dt.date(2026, 12, 1)
         history = [(d0 + dt.timedelta(days=i), 3.5, "") for i in range(8)]
         with self.assertRaises(ValueError):
-            bp.params_for("KXAAAGASD-26DEC07", history)
+            bp.params_for("KXAAAGASD-26DEC07", history, [3.5])
 
     def test_settled_values_skips_missing_days(self):
         def markets(event):

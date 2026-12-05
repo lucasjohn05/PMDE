@@ -75,12 +75,11 @@ Config load_config(std::istream& in) {
     read_int(j, "stop_before_close_ms", c.stop_before_close_ms, 0, 24 * 3600 * 1000);
     if (auto q = j.find("quoter"); q != j.end()) {
         only_keys(*q, "quoter",
-                  {"base_half_spread", "uncertainty_mult", "max_half_spread", "skew_per_contract",
+                  {"min_half_spread", "calibration_error_mult", "skew_per_contract",
                    "ladder_skew_per_contract", "min_price", "max_price"});
         QuoterConfig& qc = s.quoter;
-        read_int(*q, "base_half_spread", qc.base_half_spread, 1, kMaxPrice);
-        read_double(*q, "uncertainty_mult", qc.uncertainty_mult, 0, 100);
-        read_int(*q, "max_half_spread", qc.max_half_spread, 1, kMaxPrice);
+        read_int(*q, "min_half_spread", qc.min_half_spread, 1, kMaxPrice);
+        read_double(*q, "calibration_error_mult", qc.calibration_error_mult, 0, 100);
         read_int(*q, "skew_per_contract", qc.skew_per_contract, 0, kMaxPrice);
         read_int(*q, "ladder_skew_per_contract", qc.ladder_skew_per_contract, 0, kMaxPrice);
         read_int(*q, "min_price", qc.min_price, kTick, kMaxPrice - kTick);
@@ -155,6 +154,14 @@ nlohmann::json limits_json(const Config& c) {
             {"max_price", l.max_price}};
 }
 
+nlohmann::json params_json(const ModelParams& p, const std::optional<std::string>& stale) {
+    return {{"as_of", format_rfc3339_ms(p.as_of)},
+            {"source", p.source},
+            {"strikes", p.strikes.size()},
+            {"fitted_range_c", {p.fitted_lo_c, p.fitted_hi_c}},
+            {"stale", stale ? json(*stale) : json(nullptr)}};
+}
+
 void Config::use_limits(const std::string& name) {
     const auto it = profiles.find(name);
     if (it == profiles.end()) {
@@ -182,28 +189,59 @@ const char* to_string(QueueModel q) {
 
 ModelParams load_params(std::istream& in) {
     const json j = json::parse(in);
-    only_keys(j, "params", {"event", "as_of", "mean", "sigma", "df", "mean_se", "source"});
-    ModelParams p;
-    if (!j.contains("event") || !j["event"].is_string() || !j.contains("mean") ||
-        !j.contains("sigma") || !j.contains("as_of")) {
-        throw std::invalid_argument("params: event, as_of, mean and sigma are required");
+    only_keys(j, "params",
+              {"event", "as_of", "source", "p_prev", "fitted_range", "strikes", "calibration_error",
+               "inputs"});
+    for (const char* key : {"event", "as_of", "fitted_range", "strikes", "calibration_error"}) {
+        if (!j.contains(key)) {
+            throw std::invalid_argument(std::string("params: ") + key + " is required");
+        }
     }
+    if (!j["event"].is_string()) {
+        throw std::invalid_argument("params: event must be a string");
+    }
+    ModelParams p;
     p.event = j["event"].get<std::string>();
+    p.source = j.value("source", "");
     const auto as_of =
         j["as_of"].is_string() ? parse_rfc3339_ms(j["as_of"].get<std::string>()) : std::nullopt;
     if (!as_of) {
         throw std::invalid_argument("params: as_of must be an RFC 3339 time");
     }
     p.as_of = *as_of;
-    p.mean = std::numeric_limits<double>::quiet_NaN();
-    read_double(j, "mean", p.mean, 0, 100);
-    read_double(j, "sigma", p.sigma, 0, 100);
-    if (j.contains("df")) {
-        double df = 0;
-        read_double(j, "df", df, 1, 1e9);
-        p.df = df;
+    const json& range = j["fitted_range"];
+    only_keys(range, "params.fitted_range", {"lo_c", "hi_c"});
+    if (!range.contains("lo_c") || !range.contains("hi_c")) {
+        throw std::invalid_argument("params: fitted_range needs lo_c and hi_c");
     }
-    read_double(j, "mean_se", p.mean_se, 0, 100);
+    read_double(range, "lo_c", p.fitted_lo_c, -1e6, 1e6);
+    read_double(range, "hi_c", p.fitted_hi_c, -1e6, 1e6);
+    if (!j["strikes"].is_array() || !j["calibration_error"].is_array()) {
+        throw std::invalid_argument("params: strikes and calibration_error must be arrays");
+    }
+    for (const json& s : j["strikes"]) {
+        only_keys(s, "params.strikes", {"strike", "c", "p_above"});
+        if (!s.contains("strike") || !s.contains("c") || !s.contains("p_above")) {
+            throw std::invalid_argument("params: every strike needs strike, c and p_above");
+        }
+        double strike = 0;
+        StrikeForecast f;
+        read_double(s, "strike", strike, 0, 100);
+        f.strike = static_cast<StrikeE4>(std::llround(strike * 1e4));
+        read_double(s, "c", f.c, -1e6, 1e6);
+        read_double(s, "p_above", f.p_above, 0, 1);
+        p.strikes.push_back(f);
+    }
+    for (const json& e : j["calibration_error"]) {
+        only_keys(e, "params.calibration_error", {"c", "mae"});
+        if (!e.contains("c") || !e.contains("mae")) {
+            throw std::invalid_argument("params: every calibration error needs c and mae");
+        }
+        CalibrationPoint pt;
+        read_double(e, "c", pt.c, -1e6, 1e6);
+        read_double(e, "mae", pt.mae, 0, 1);
+        p.calibration_error.push_back(pt);
+    }
     if (auto err = validate(p)) {
         throw std::invalid_argument("params: " + *err);
     }

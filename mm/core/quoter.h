@@ -11,12 +11,11 @@
 namespace mm {
 
 struct QuoterConfig {
-    // Half the quoted spread before uncertainty: 2c a side by default.
-    Price base_half_spread = 200;
-    // Extra half-spread per bps of fair-value sensitivity to the model's
-    // mean error (see fair_sensitivity), and a cap on the total.
-    double uncertainty_mult = 1.0;
-    Price max_half_spread = 2000;
+    // Half the quoted spread, per rung: max(min_half_spread, k x the model's
+    // walk-forward calibration error at the rung's threshold), k being
+    // calibration_error_mult. See half_spread().
+    Price min_half_spread = kTick;
+    double calibration_error_mult = 1.0;
     // Inventory skew: the reservation price moves down this much per YES
     // contract held on the rung itself, and per contract of the ladder's
     // net YES exposure (every rung is long the same settlement value).
@@ -31,7 +30,7 @@ struct QuoterConfig {
 
 // What we want resting on one rung. A side is absent when it would be
 // outside [min_price, max_price], when the book is not trusted, or when the
-// rung has no fair value.
+// rung has no fair value to quote around (StrikeFair::quotable).
 struct TargetQuote {
     std::optional<Price> bid;
     std::optional<Price> ask;
@@ -41,17 +40,15 @@ struct TargetQuote {
     Price skew = 0;  // reservation - fair
 };
 
-// How far each strike's fair value moves (bps) when the mean moves by one
-// standard error: half of |P(mean + se) - P(mean - se)|. It is largest at
-// the strikes near the mean, where an error in the forecast costs most,
-// and zero when mean_se is zero.
-std::vector<Price> fair_sensitivity(const ModelParams& p, std::span<const StrikeE4> strikes);
+// A rung's half-spread, bps: max(min_half_spread, calibration_error_mult x
+// its calibration error in bps), the product rounded to nearest.
+Price half_spread(const StrikeFair& f, const QuoterConfig& cfg);
 
-// Quotes for every rung of `ladder`. `fairs` and `sensitivity` are aligned
-// with ladder.rungs(); `positions_centi` too (our YES per rung, in hundredths
-// of a contract).
+// Quotes for every rung of `ladder`. `fairs` is aligned with
+// ladder.rungs(); `positions_centi` too (our YES per rung, in hundredths of
+// a contract).
 //
-// Per rung: reservation = fair - skew_per_contract x position -
+// Per quotable rung: reservation = fair - skew_per_contract x position -
 // ladder_skew_per_contract x ladder_net (positions per contract, the skew
 // rounded toward zero to a whole bps); bid = reservation - half rounded
 // down to the tick, ask = reservation + half rounded up. Then, across the
@@ -64,7 +61,6 @@ std::vector<Price> fair_sensitivity(const ModelParams& p, std::span<const Strike
 // at or above an ask on an easier one: our quotes cannot contradict each
 // other (core/consistency.h).
 std::vector<TargetQuote> make_quotes(const Ladder& ladder, std::span<const StrikeFair> fairs,
-                                     std::span<const Price> sensitivity,
                                      std::span<const SizeCenti> positions_centi,
                                      SizeCenti ladder_net_centi, const QuoterConfig& cfg);
 

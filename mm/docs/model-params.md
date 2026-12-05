@@ -1,32 +1,65 @@
 # The model params file
 
-The boundary between the gas forecast and ladder-mm. The forecast writes
+The boundary between the gas forecast and ladder-mm. The gas model writes
 one file per event; ladder-mm reads it and never forecasts anything itself.
+It is written by `gas.mm_params` (pmde/gas) from the paper trader's day
+file, `/opt/gas/state/days/<event date>.json` (or a copy synced locally):
+
+```
+scp 'root@<droplet>:/opt/gas/state/days/2026-12-02.json' days/
+cd ../gas && .venv/Scripts/python -m gas.mm_params days/2026-12-02.json \
+    --out ../data/mm/KXAAAGASD-26DEC02.params.json
+```
 
 ```json
 {
-  "event": "KXAAAGASD-26DEC05",
-  "as_of": "2026-12-04T12:30:00Z",
-  "mean": 3.4812,
-  "sigma": 0.0031,
-  "df": 5,
-  "mean_se": 0.0012
+  "event": "KXAAAGASD-26DEC02",
+  "as_of": "2026-12-01T12:03:45Z",
+  "source": "gas: paper trader national prediction",
+  "p_prev": 3.4889,
+  "fitted_range": {"lo_c": -2.5, "hi_c": 6.0},
+  "strikes": [
+    {"strike": 3.46, "c": -2.89, "p_above": 0.93733},
+    {"strike": 3.465, "c": -2.39, "p_above": 0.74465}
+  ],
+  "calibration_error": [{"c": -3.0, "mae": 0.0013}, {"c": -2.5, "mae": 0.0048}],
+  "inputs": {"day_file": "2026-12-02.json", "model_exported": "2026-11-13T20:11:00Z"}
 }
 ```
 
 | Field | Required | Meaning |
 |---|---|---|
-| `event` | yes | The Kalshi event ticker the forecast is for. ladder-mm refuses a file for a different event. |
-| `as_of` | yes | When the forecast was made (RFC 3339, UTC). Every input must have been public by then (no lookahead). |
-| `mean` | yes | Location of the forecast distribution of V, AAA's national average for the event's date, in **dollars**. |
-| `sigma` | yes | Scale, in dollars, > 0. For a normal, the standard deviation. For a Student-t, the scale: the standard deviation is `sigma * sqrt(df / (df - 2))` when df > 2. |
-| `df` | no | Degrees of freedom, >= 1. Present: a Student-t (location `mean`, scale `sigma`). Absent: a normal. |
-| `mean_se` | no | The standard error of `mean`, in dollars (default 0). The quoter widens quotes where the ladder's price is most sensitive to an error in the mean (`core/quoter.h`). |
+| `event` | yes | The Kalshi event ticker. `mm_live` trades the event the file names. |
+| `as_of` | yes | When the probabilities were written (RFC 3339, UTC). Every input was public by then. |
+| `fitted_range` | yes | `lo_c`, `hi_c`: the thresholds c, in cents, where the model's regressions are fitted to the day's inputs (nationally -2.5c to +6.0c). Outside it, each threshold is a constant base rate. Inclusive. |
+| `strikes` | yes | One per strike the model priced, ascending. `strike` in dollars; `c`, the strike minus yesterday's AAA value in cents (the threshold the model forecast); `p_above`, the model's P(V > strike), as written. |
+| `calibration_error` | yes | `c`, `mae`: the model's walk-forward mean absolute calibration error at each threshold, in probability units (gas `data/calibration_error.json`: binned over 1,639 settled days, 2021-08 to 2026-11). |
+| `source` | no | Who wrote the file, for the log. |
+| `p_prev` | no | Yesterday's AAA value, dollars. Informational. |
+| `inputs` | no | What the writer used. Logged, not read. |
 
-`core/ladder_model` maps this to a probability per strike:
-`P(V > K) = 1 - F((K + 0.00005 - mean) / sigma)`. The half-step shift
-puts the mass of a value landing exactly on a strike on No, as the rule
-says (docs/contract.md). The probabilities never rise with the strike.
+V is AAA's national average for the event's date, reported to four
+decimals; a rung pays Yes on V > K strictly (docs/contract.md). The writer
+owns that rule: the gas model's c is K minus yesterday's value, and it
+forecasts "change > c".
+
+## What ladder-mm does with it (`core/ladder_model.h`)
+
+1. **Monotone.** The probabilities, over every strike in the file, are made
+   non-increasing in the strike by isotonic regression (pool adjacent
+   violators, equal weights). Each rung's fair value is the fitted
+   probability in bps. The fair record logs, per rung, `p_raw`, `p_above`
+   and `moved` (fair minus the raw probability, bps). The model already
+   forces its grid monotone, so on its 18 live days nothing moved
+   (docs/edge-check.md); the fit is there so the engine never relies on it.
+2. **Fitted range only.** A rung is quoted only if the file gives its
+   strike and its c is inside `fitted_range`. The fair record logs each
+   other rung with `quoted: false` and `why`: `outside_fitted_range` or
+   `no_forecast` (a rung Kalshi added after the model ran).
+3. **Width.** Half-spread per rung = max(`min_half_spread`,
+   `calibration_error_mult` x the calibration error at its c), the error
+   linear between the file's points and flat beyond them. Defaults 1c and
+   1.0 (`config/ladder-mm.json`, `quoter`).
 
 ## Freshness
 
@@ -37,6 +70,9 @@ the day before belongs to the previous session. `--live` refuses a stale
 file, and a missing file fails before anything else. A dry run prints
 the staleness and runs anyway. The run line logs `as_of` and `stale`.
 
-The gas model cannot write this file yet (open-questions Q1 lists what is
-missing). Until it can, `analysis/baseline_params.py` writes a naive one
-from settled history.
+## Other writers
+
+`analysis/baseline_params.py` writes the same format from a drift
+baseline, for replays of days the gas model did not predict (such as
+26DEC05). Its calibration error is a flat `--error` (default 0.02), not a
+measurement, and its source says so. It is not a forecast to quote on.

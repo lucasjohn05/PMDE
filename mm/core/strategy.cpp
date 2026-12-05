@@ -41,16 +41,16 @@ Output Strategy::on_params(TimeMs ts, const ModelParams& p) {
 
 void Strategy::reprice(TimeMs ts, Output& out) {
     fairs_.clear();
-    sensitivity_.clear();
     if (!params_) {
         return;
     }
-    const auto strikes = ladder_.strikes();
-    fairs_ = price_ladder(*params_, strikes);
-    sensitivity_ = fair_sensitivity(*params_, strikes);
-    FairLog log{ts, params_->event, {}, fairs_, sensitivity_};
-    for (const Rung& r : ladder_.rungs()) {
-        log.markets.push_back(r.market);
+    fairs_ = price_ladder(*params_, ladder_.strikes());
+    // Every rung, quotable or not, with what the isotonic fit moved and why
+    // a rung is not quoted: the log of both rules.
+    FairLog log{ts, params_->event, {}, fairs_, {}};
+    for (std::size_t i = 0; i < fairs_.size(); ++i) {
+        log.markets.push_back(ladder_.rungs()[i].market);
+        log.half_spreads.push_back(half_spread(fairs_[i], cfg_.quoter));
     }
     out.logs.push_back(std::move(log));
 }
@@ -227,10 +227,10 @@ Output Strategy::requote(TimeMs ts) {
         for (const Rung& r : rungs) {
             positions.push_back(inventory_.position(r.market).yes_centi);
         }
-        targets = make_quotes(ladder_, fairs_, sensitivity_, positions,
-                              inventory_.ladder_net_centi(), cfg_.quoter);
+        targets =
+            make_quotes(ladder_, fairs_, positions, inventory_.ladder_net_centi(), cfg_.quoter);
         for (std::size_t i = 0; i < rungs.size(); ++i) {
-            if (!rungs[i].book.trusted()) {
+            if (!rungs[i].book.trusted() || !fairs_[i].quotable()) {
                 continue;  // not quoted anyway; the skip state waits for a book
             }
             const Price fair = fairs_[i].fair;

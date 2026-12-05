@@ -2,9 +2,8 @@
   "comment": "ladder-mm config. Prices and spreads in bps (100 = 1c); sizes in contracts. Unknown keys are errors. Fees are not here: they come from Kalshi's series API.",
   "series": "KXAAAGASD",
   "quoter": {
-    "base_half_spread": 200,
-    "uncertainty_mult": 1.0,
-    "max_half_spread": 2000,
+    "min_half_spread": 100,
+    "calibration_error_mult": 1.0,
     "skew_per_contract": 20,
     "ladder_skew_per_contract": 5,
     "min_price": 100,

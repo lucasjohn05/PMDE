@@ -14,13 +14,7 @@ namespace {
 
 using test::snapshot;
 
-ModelParams params() {
-    ModelParams p;
-    p.event = "G";
-    p.mean = 3.4825;
-    p.sigma = 0.004;
-    return p;
-}
+ModelParams params() { return test::normal_params("G", 3.4825, 0.004); }
 
 struct Rig {
     std::ostringstream log_text;

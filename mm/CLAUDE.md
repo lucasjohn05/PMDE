@@ -39,9 +39,20 @@ analysis/  Python: markouts, calibration, P&L, inconsistency report (Python is f
 config/    YAML or JSON: series, strikes, limits, fees, model params path
 
 ## The model boundary
-The engine does not forecast gas prices. My existing gas model (pmde/gas) writes a
-daily params file: the forecast distribution of the settlement value (mean, sigma,
-optionally degrees of freedom for a Student-t). `ladder_model` turns that into a
-probability for every strike. Read the contract terms to confirm what each strike
-pays on (above, below, or a range) and what the settlement source and time are
-before writing this mapping.
+The engine does not forecast gas prices. My gas model (pmde/gas) gives P(above strike)
+for every strike of the ladder: the paper trader writes it before the open to
+/opt/gas/state/days/<date>.json, and `gas.mm_params` turns a copy into the daily params
+file (docs/model-params.md). The file carries the per-strike probabilities, the range
+of thresholds c (strike minus yesterday's value) where the model's regressions are
+fitted to the day's inputs (nationally -2.5c to +6.0c), and the model's walk-forward
+mean absolute calibration error at each threshold. `ladder_model` turns that into a
+fair value per strike, with three rules:
+1. Monotone: before quoting, P(above) is made non-increasing across strikes by
+   isotonic regression (pool adjacent violators). Log how much each strike moved.
+2. Fitted range only: never quote a strike whose threshold is outside the fitted
+   range, or that the model gave no probability for. Log the skips.
+3. Width: half-spread per strike = max(min_half_spread, k x the calibration error at
+   its threshold); k and min_half_spread are configurable (defaults 1.0 and 1c).
+The engine never fits a distribution. A parametric forecast (mean, sigma, df) from the
+gas model is future work (docs/open-questions.md, Q1). Before anything goes live, the
+model's probabilities must beat the market's opening mid (docs/edge-check.md).

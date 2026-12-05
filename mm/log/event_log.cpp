@@ -26,11 +26,21 @@ json to_json(const LogRecord& rec) {
             if constexpr (std::is_same_v<T, FairLog>) {
                 json rungs = json::array();
                 for (std::size_t i = 0; i < r.fairs.size(); ++i) {
-                    rungs.push_back({{"market", r.markets[i]},
-                                     {"strike_e4", r.fairs[i].strike},
-                                     {"p_above", r.fairs[i].p_above},
-                                     {"fair", r.fairs[i].fair},
-                                     {"sensitivity", r.sensitivity[i]}});
+                    rungs.push_back(
+                        {{"market", r.markets[i]},
+                         {"strike_e4", r.fairs[i].strike},
+                         {"quoted", r.fairs[i].quotable()},
+                         {"why", r.fairs[i].quotable() ? json(nullptr)
+                                                       : json(to_string(r.fairs[i].why))}});
+                    if (r.fairs[i].why != NoFair::kNoForecast) {
+                        rungs.back().update({{"c", r.fairs[i].c},
+                                             {"p_raw", r.fairs[i].p_raw},
+                                             {"p_above", r.fairs[i].p_above},
+                                             {"fair", r.fairs[i].fair},
+                                             {"moved", r.fairs[i].moved},
+                                             {"calibration_error", r.fairs[i].calibration_error},
+                                             {"half_spread", r.half_spreads[i]}});
+                    }
                 }
                 return {{"t", r.ts}, {"kind", "fair"}, {"event", r.event}, {"rungs", rungs}};
             } else if constexpr (std::is_same_v<T, TopLog>) {

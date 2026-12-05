@@ -25,10 +25,15 @@ Ladder empty_ladder(int n) {
     return l;
 }
 
-std::vector<StrikeFair> fairs(std::vector<Price> f) {
+// Quotable fairs with a 2c calibration error: a 2c half-spread.
+std::vector<StrikeFair> fairs(std::vector<Price> f, double error = 0.02) {
     std::vector<StrikeFair> out;
     for (Price p : f) {
-        out.push_back({0, p / 10000.0, p});
+        StrikeFair s;
+        s.p_raw = s.p_above = p / 10000.0;
+        s.fair = p;
+        s.calibration_error = error;
+        out.push_back(s);
     }
     return out;
 }
@@ -36,9 +41,8 @@ std::vector<StrikeFair> fairs(std::vector<Price> f) {
 TEST(Quoter, SymmetricAroundFairOnTheTick) {
     Ladder l = empty_ladder(2);
     const auto f = fairs({5050, 5000});
-    const std::vector<Price> sens{0, 0};
     const std::vector<SizeCenti> pos{0, 0};
-    auto q = make_quotes(l, f, sens, pos, 0, QuoterConfig{});
+    auto q = make_quotes(l, f, pos, 0, QuoterConfig{});
     // 5050 +/- 200 is 4850 / 5250: rounded away from fair, to 4800 / 5300.
     EXPECT_EQ(q[0].bid, 4800);
     EXPECT_EQ(q[0].ask, 5300);
@@ -47,31 +51,47 @@ TEST(Quoter, SymmetricAroundFairOnTheTick) {
     EXPECT_EQ(q[0].size, 5);
 }
 
-TEST(Quoter, WidthGrowsWithUncertaintyUpToTheCap) {
-    QuoterConfig cfg;
-    cfg.max_half_spread = 1000;
-    const auto f = fairs({5000});
-    const std::vector<SizeCenti> pos{0};
+TEST(Quoter, WidthIsTheCalibrationErrorWithAFloor) {
+    QuoterConfig cfg;  // 1c floor, k = 1
+    StrikeFair f = fairs({5000}, 0.0316)[0];
+    EXPECT_EQ(half_spread(f, cfg), 316);
+    cfg.calibration_error_mult = 2.0;
+    EXPECT_EQ(half_spread(f, cfg), 632);
+    f.calibration_error = 0.0027;  // a wing: 0.27c, under the floor
+    EXPECT_EQ(half_spread(f, cfg), 100);
+    cfg.min_half_spread = 300;
+    EXPECT_EQ(half_spread(f, cfg), 300);
+
     Ladder l = empty_ladder(1);
-    const std::vector<Price> some{300};
-    auto q = make_quotes(l, f, some, pos, 0, cfg);
-    EXPECT_EQ(q[0].half_spread, 500);
-    EXPECT_EQ(q[0].bid, 4500);
-    EXPECT_EQ(q[0].ask, 5500);
-    const std::vector<Price> lots{5000};
-    q = make_quotes(l, f, lots, pos, 0, cfg);
-    EXPECT_EQ(q[0].half_spread, 1000);
-    EXPECT_EQ(q[0].bid, 4000);
+    const std::vector<SizeCenti> pos{0};
+    auto q = make_quotes(l, fairs({5000}, 0.0316), pos, 0, QuoterConfig{});
+    EXPECT_EQ(q[0].half_spread, 316);
+    EXPECT_EQ(q[0].bid, 4600);  // floor(5000 - 316 = 4684) to the tick
+    EXPECT_EQ(q[0].ask, 5400);  // ceil(5316)
+}
+
+TEST(Quoter, NoQuotesWithoutAForecastOrOutsideTheFittedRange) {
+    Ladder l = empty_ladder(3);
+    auto f = fairs({7000, 5000, 3000});
+    f[0].why = NoFair::kOutsideFittedRange;
+    f[2].why = NoFair::kNoForecast;
+    const std::vector<SizeCenti> pos{0, 0, 0};
+    const auto q = make_quotes(l, f, pos, 0, QuoterConfig{});
+    EXPECT_FALSE(q[0].bid);
+    EXPECT_FALSE(q[0].ask);
+    EXPECT_EQ(q[1].bid, 4800);
+    EXPECT_EQ(q[1].ask, 5200);
+    EXPECT_FALSE(q[2].bid);
+    EXPECT_FALSE(q[2].ask);
 }
 
 TEST(Quoter, InventorySkewsTheReservation) {
     Ladder l = empty_ladder(2);
     const auto f = fairs({6000, 4000});
-    const std::vector<Price> sens{0, 0};
     // Long 5 on rung 0, ladder net +5: rung 0 moves down 5*20 + 5*5 = 125,
     // rung 1 by the ladder term only, 25.
     const std::vector<SizeCenti> pos{500, 0};
-    auto q = make_quotes(l, f, sens, pos, 500, QuoterConfig{});
+    auto q = make_quotes(l, f, pos, 500, QuoterConfig{});
     EXPECT_EQ(q[0].skew, -125);
     EXPECT_EQ(q[0].bid, 5600);  // floor(5875 - 200 = 5675)
     EXPECT_EQ(q[0].ask, 6100);  // ceil(5875 + 200 = 6075)
@@ -108,9 +128,8 @@ TEST(Quoter, NoQuotesOffAStaleBookAndNoneOutsideTheRange) {
     Ladder l = empty_ladder(3);
     l.apply(BookStale{"R1", 0, "dropped"});
     const auto f = fairs({9900, 5000, 50});
-    const std::vector<Price> sens{0, 0, 0};
     const std::vector<SizeCenti> pos{0, 0, 0};
-    auto q = make_quotes(l, f, sens, pos, 0, QuoterConfig{});
+    auto q = make_quotes(l, f, pos, 0, QuoterConfig{});
     EXPECT_EQ(q[0].bid, 9700);
     EXPECT_FALSE(q[0].ask) << "an ask above 99c is not quoted";
     EXPECT_FALSE(q[1].bid);
@@ -124,9 +143,8 @@ TEST(Quoter, NeverCrossesTheBook) {
     l.add_rung("R0", 34800);
     l.apply(snapshot("R0", {{5300, 10}}, {{4700, 10}}));  // the market is far off our fair
     const auto f = fairs({5000});
-    const std::vector<Price> sens{0};
     const std::vector<SizeCenti> pos{0};
-    auto q = make_quotes(l, f, sens, pos, 0, QuoterConfig{});
+    auto q = make_quotes(l, f, pos, 0, QuoterConfig{});
     EXPECT_EQ(q[0].bid, 4600);  // under the 47c ask, not at our 48c
     EXPECT_EQ(q[0].ask, 5400);  // over the 53c bid, not at our 52c
 }
@@ -136,9 +154,8 @@ TEST(Quoter, MonotoneAcrossTheLadder) {
     // Inventory makes rung 1's reservation jump above rung 0's: short 20 on
     // rung 1 lifts it by 400.
     const auto f = fairs({5000, 4900, 4000});
-    const std::vector<Price> sens{0, 0, 0};
     const std::vector<SizeCenti> pos{0, -2000, 0};
-    auto q = make_quotes(l, f, sens, pos, 0, QuoterConfig{});
+    auto q = make_quotes(l, f, pos, 0, QuoterConfig{});
     // Rung 1 alone: 5300 +/- 200 -> 5100 / 5500. Its bid is lowered to
     // rung 0's (4800); rung 0's ask is raised to rung 1's (5500).
     EXPECT_EQ(q[1].bid, 4800);
@@ -148,11 +165,11 @@ TEST(Quoter, MonotoneAcrossTheLadder) {
 }
 
 // The property the whole design rests on: whatever the fair values,
-// sensitivities, inventory and books, our own quotes never form a ladder
+// widths, inventory and books, our own quotes never form a ladder
 // violation, checked with the same function that checks the market's.
 TEST(Quoter, OurQuotesNeverContradictEachOther) {
     std::mt19937 rng(11);
-    std::uniform_int_distribution<int> fair(0, 10000), sens(0, 800), pos(-3000, 3000), coin(0, 3);
+    std::uniform_int_distribution<int> fair(0, 10000), err(0, 800), pos(-3000, 3000), coin(0, 3);
     for (int trial = 0; trial < 2000; ++trial) {
         const int n = 2 + trial % 15;
         Ladder market;
@@ -162,7 +179,6 @@ TEST(Quoter, OurQuotesNeverContradictEachOther) {
         }
         std::sort(raw.rbegin(), raw.rend());  // a model's fairs fall with the strike
         std::vector<StrikeFair> f;
-        std::vector<Price> s;
         std::vector<SizeCenti> p;  // hundredths: fractional positions too
         SizeCenti net = 0;
         for (int i = 0; i < n; ++i) {
@@ -174,13 +190,17 @@ TEST(Quoter, OurQuotesNeverContradictEachOther) {
                 const Price b = 100 * (1 + fair(rng) % 98);
                 market.apply(snapshot(m, {{b, 5}}, {{b + 100 * (1 + coin(rng)), 5}}));
             }
-            f.push_back(
-                {0, raw[static_cast<std::size_t>(i)] / 1e4, raw[static_cast<std::size_t>(i)]});
-            s.push_back(sens(rng));
+            StrikeFair sf;
+            sf.fair = raw[static_cast<std::size_t>(i)];
+            sf.calibration_error = err(rng) / 1e4;
+            if (coin(rng) == 0) {
+                sf.why = NoFair::kOutsideFittedRange;  // some rungs are not quoted at all
+            }
+            f.push_back(sf);
             p.push_back(pos(rng));
             net += p.back();
         }
-        const auto q = make_quotes(market, f, s, p, net, QuoterConfig{});
+        const auto q = make_quotes(market, f, p, net, QuoterConfig{});
         Ladder ours;
         for (int i = 0; i < n; ++i) {
             const auto& t = q[static_cast<std::size_t>(i)];
@@ -201,22 +221,6 @@ TEST(Quoter, OurQuotesNeverContradictEachOther) {
             ours.apply(snapshot(m, bids, asks));
         }
         ASSERT_TRUE(find_violations(ours, test::gas_fees()).empty()) << "trial " << trial;
-    }
-}
-
-TEST(Quoter, SensitivityPeaksNearTheMean) {
-    ModelParams p;
-    p.mean = 3.4812;
-    p.sigma = 0.003;
-    p.mean_se = 0.001;
-    const std::vector<StrikeE4> strikes{34500, 34800, 34850, 35200};
-    auto s = fair_sensitivity(p, strikes);
-    EXPECT_GT(s[1], s[0]);
-    EXPECT_GT(s[1], s[3]);
-    EXPECT_GT(s[1], 1000);  // about 1300 bps for a third of a sigma
-    p.mean_se = 0;
-    for (Price x : fair_sensitivity(p, strikes)) {
-        EXPECT_EQ(x, 0);
     }
 }
 

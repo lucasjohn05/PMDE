@@ -88,11 +88,14 @@ class Run:
                 ts, mids = self._mids[r["market"]]
                 ts.append(r["t"])
                 mids.append(mid_of(r))
-        # market -> ([t], [p_above]) from the fair records.
+        # market -> ([t], [p_above]) from the fair records. A rung the model
+        # gave no probability for has no p_above.
         self._probs = defaultdict(lambda: ([], []))
         for r in records:
             if r["kind"] == "fair":
                 for rung in r["rungs"]:
+                    if rung.get("p_above") is None:
+                        continue
                     ts, ps = self._probs[rung["market"]]
                     ts.append(r["t"])
                     ps.append(rung["p_above"])

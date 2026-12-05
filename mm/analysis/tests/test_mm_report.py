@@ -106,6 +106,14 @@ class ReportTest(unittest.TestCase):
         self.assertAlmostEqual(ours, (4 * 0.4 ** 2 + 2 * 0.3 ** 2) / 6)
         self.assertAlmostEqual(market, (0.4 ** 2 + 0.45 ** 2 + 2 * 0.38 ** 2 + 2 * 0.3 ** 2) / 6)
 
+    def test_a_rung_without_a_forecast_has_no_probability(self):
+        log = [{"t": 0, "kind": "fair", "event": "E", "rungs": [
+            {"market": "A", "p_above": 0.6, "fair": 6000, "quoted": True},
+            {"market": "C", "quoted": False, "why": "no_forecast"}]}]
+        run = r.Run(log)
+        self.assertEqual(run.prob_at("A", 5), 0.6)
+        self.assertIsNone(run.prob_at("C", 5))
+
     def test_equity_and_drawdown(self):
         curve = r.equity_curve(self.run)
         self.assertEqual([e for _, e in curve], [

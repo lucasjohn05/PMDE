@@ -1,19 +1,28 @@
-"""A naive params file for a KXAAAGASD event, until the gas model writes one.
+"""A naive params file for a KXAAAGASD event, for replays of days the gas
+model did not predict.
 
     python -m analysis.baseline_params KXAAAGASD-26DEC05 --out params/
 
-The forecast for date D is a random walk with drift: mean = AAA's value for
-D-1 (the previous event's expiration_value, settled about 12:06Z on D-1,
+The forecast for date D is a random walk with drift: location = AAA's value
+for D-1 (the previous event's expiration_value, settled about 12:06Z on D-1,
 before D's ladder opens at 13:00Z, so no lookahead) plus the mean of the
-last 3 daily changes. sigma is the scale of a Student-t (df 4) fitted to
-the same forecast's errors over the last `--days` days, by matching the
-median absolute error; mean_se is `--mean-se-frac` of sigma. It is a
-baseline to make the replay run, not a model: docs/open-questions.md Q1.
+last 3 daily changes. The scale is that of a Student-t (df 4) fitted to the
+same forecast's errors over the last `--days` days, by matching the median
+absolute error. From it, P(V > K) for every greater-than strike of the
+event, in the per-strike format the gas model writes
+(docs/model-params.md).
+
+Its calibration error is not measured: every threshold gets a flat
+`--error` (default 0.02, a 2c half-spread), and the file's source says so.
+Its fitted range covers every strike. It is a baseline to make replays
+run, not a model, and not something to quote live on
+(docs/findings-26dec05.md).
 """
 
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import statistics
 import sys
@@ -23,6 +32,19 @@ from analysis import kalshi_public
 # Median of |T| for a Student-t with 4 degrees of freedom: the scale is
 # median(|change|) / this.
 T4_MEDIAN_ABS = 0.7406971
+DF = 4
+
+
+def t4_cdf(t):
+    """P(T <= t) for a Student-t with 4 degrees of freedom (closed form)."""
+    u = t / math.sqrt(t * t + 4)
+    return 0.5 + 0.75 * u * (1 - u * u / 3)
+
+
+def p_above(strike, loc, scale):
+    """P(V > strike) with V on AAA's 4-decimal grid: a value landing on the
+    strike settles No, so the strike moves up half a grid step."""
+    return min(max(1 - t4_cdf((strike + 0.00005 - loc) / scale), 0.0), 1.0)
 
 
 def event_date(event):
@@ -57,8 +79,9 @@ def drift_forecast_errors(values):
             for i in range(DRIFT_DAYS, len(changes))]
 
 
-def params_for(event, history, df=4.0, mean_se_frac=0.5):
-    """The params dict for `event` from [(date, value, settled_ts)], oldest first.
+def params_for(event, history, strikes, error=0.02):
+    """The params dict for `event` from [(date, value, settled_ts)], oldest
+    first, for the event's strikes (dollars).
 
     `history` must be consecutive days ending the day before the event.
     """
@@ -73,16 +96,23 @@ def params_for(event, history, df=4.0, mean_se_frac=0.5):
     drift = statistics.mean(b - a for a, b in zip(values[-DRIFT_DAYS - 1:], values[-DRIFT_DAYS:]))
     errors = drift_forecast_errors(values)
     mad = statistics.median(abs(e) for e in errors)
-    sigma = max(mad / T4_MEDIAN_ABS, 0.0005)
+    scale = max(mad / T4_MEDIAN_ABS, 0.0005)
+    loc = last_value + drift
+    rows = [{"strike": k, "c": round((k - last_value) * 100, 4), "p_above": p_above(k, loc, scale)}
+            for k in sorted(strikes)]
+    if not rows:
+        raise ValueError(f"{event}: no strikes")
     return {
         "event": event,
         "as_of": last_settled or f"{last_date.isoformat()}T13:00:00Z",
-        "mean": round(last_value + drift, 4),
-        "sigma": round(sigma, 6),
-        "df": df,
-        "mean_se": round(sigma * mean_se_frac, 6),
-        "source": (f"baseline: last value + mean of last {DRIFT_DAYS} changes; "
-                   f"t(df={df}) scale from {len(errors)} forecast errors"),
+        "source": (f"baseline: last value + mean of last {DRIFT_DAYS} changes, t(df={DF}); "
+                   f"calibration error not measured: a flat {error}"),
+        "p_prev": last_value,
+        "fitted_range": {"lo_c": rows[0]["c"], "hi_c": rows[-1]["c"]},
+        "strikes": rows,
+        "calibration_error": [{"c": 0.0, "mae": error}],
+        "inputs": {"location": round(loc, 6), "scale": round(scale, 6), "df": DF,
+                   "forecast_errors": len(errors), "days": len(history)},
     }
 
 
@@ -100,18 +130,21 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("event")
     p.add_argument("--days", type=int, default=30)
-    p.add_argument("--mean-se-frac", type=float, default=0.5)
+    p.add_argument("--error", type=float, default=0.02,
+                   help="the flat calibration error to write (probability)")
     p.add_argument("--out", default=".")
     args = p.parse_args(argv)
     series = args.event.rsplit("-", 1)[0]
     history = settled_values(series, event_date(args.event), args.days)
-    params = params_for(args.event, consecutive_tail(history), mean_se_frac=args.mean_se_frac)
+    strikes = [float(m["floor_strike"]) for m in kalshi_public.event_markets(args.event)
+               if m.get("strike_type") == "greater"]
+    params = params_for(args.event, consecutive_tail(history), strikes, error=args.error)
     os.makedirs(args.out, exist_ok=True)
     path = os.path.join(args.out, f"{args.event}.params.json")
     with open(path, "w", newline="\n") as f:
         json.dump(params, f, indent=1)
         f.write("\n")
-    print(json.dumps(params), file=sys.stderr)
+    print(json.dumps({k: params[k] for k in ("event", "as_of", "inputs")}), file=sys.stderr)
     return 0
 
 

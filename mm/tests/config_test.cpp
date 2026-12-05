@@ -53,16 +53,16 @@ TEST(Config, ProfilesSpellOutEveryLimit) {
 }
 
 TEST(Config, OverridesAndRejectsUnknownKeys) {
-    std::istringstream in(R"({"quoter":{"base_half_spread":300,"uncertainty_mult":0.5},)"
+    std::istringstream in(R"({"quoter":{"min_half_spread":300,"calibration_error_mult":0.5},)"
                           R"("fill_sim":{"queue":"through_only","latency_ms":100}})");
     const Config c = load_config(in);
-    EXPECT_EQ(c.strategy.quoter.base_half_spread, 300);
-    EXPECT_DOUBLE_EQ(c.strategy.quoter.uncertainty_mult, 0.5);
+    EXPECT_EQ(c.strategy.quoter.min_half_spread, 300);
+    EXPECT_DOUBLE_EQ(c.strategy.quoter.calibration_error_mult, 0.5);
     EXPECT_EQ(c.fill_sim.queue, QueueModel::kThroughOnly);
     EXPECT_EQ(c.fill_sim.latency_ms, 100);
     std::istringstream typo(R"({"risk":{"max_positon_per_strike":5}})");
     EXPECT_THROW(load_config(typo), std::invalid_argument);
-    std::istringstream range(R"({"quoter":{"base_half_spread":0}})");
+    std::istringstream range(R"({"quoter":{"min_half_spread":0}})");
     EXPECT_THROW(load_config(range), std::invalid_argument);
 }
 
@@ -82,19 +82,58 @@ TEST(Config, QueueModelNames) {
     EXPECT_THROW(parse_queue_model("back_of_queue"), std::invalid_argument);
 }
 
-TEST(Params, LoadsAndValidates) {
-    std::istringstream in(
-        R"({"event":"KXAAAGASD-26DEC05","as_of":"2026-12-04T12:30:00Z","mean":3.4812,"sigma":0.0031,"df":5,"mean_se":0.0012})");
-    const ModelParams p = load_params(in);
-    EXPECT_EQ(p.event, "KXAAAGASD-26DEC05");
-    EXPECT_DOUBLE_EQ(p.mean, 3.4812);
-    EXPECT_EQ(p.df, 5.0);
-    std::istringstream bad_time(R"({"event":"E","as_of":"x","mean":3.48,"sigma":0.003})");
-    EXPECT_THROW(load_params(bad_time), std::invalid_argument);
-    std::istringstream no_sigma(R"({"event":"E","as_of":"2026-12-04T12:30:00Z","mean":3.48})");
-    EXPECT_THROW(load_params(no_sigma), std::invalid_argument);
-    std::istringstream bad(R"({"event":"E","as_of":"2026-12-04T12:30:00Z","mean":3.48,"sigma":0})");
-    EXPECT_THROW(load_params(bad), std::invalid_argument);
+// What gas.mm_params writes (pmde/gas), trimmed to two strikes.
+const std::string kParams = R"({
+  "event": "KXAAAGASD-26DEC02", "as_of": "2026-12-01T12:03:45Z",
+  "source": "gas: paper trader national prediction", "p_prev": 3.4889,
+  "fitted_range": {"lo_c": -2.5, "hi_c": 6.0},
+  "strikes": [{"strike": 3.46, "c": -2.89, "p_above": 0.93733},
+              {"strike": 3.465, "c": -2.39, "p_above": 0.74465}],
+  "calibration_error": [{"c": -3.0, "mae": 0.0013}, {"c": -2.5, "mae": 0.0048}],
+  "inputs": {"day_file": "2026-12-02.json"}})";
+
+ModelParams params_from(const std::string& text) {
+    std::istringstream in(text);
+    return load_params(in);
+}
+
+// kParams with one piece of text replaced.
+std::string with(const std::string& from, const std::string& to) {
+    std::string text = kParams;
+    const auto at = text.find(from);
+    EXPECT_NE(at, std::string::npos) << from;
+    return text.replace(at, from.size(), to);
+}
+
+TEST(Params, LoadsTheGasModelsFile) {
+    const ModelParams p = params_from(kParams);
+    EXPECT_EQ(p.event, "KXAAAGASD-26DEC02");
+    EXPECT_EQ(p.as_of, 1'796'126'625'000);  // 2026-12-01T12:03:45Z
+    EXPECT_EQ(p.source, "gas: paper trader national prediction");
+    ASSERT_EQ(p.strikes.size(), 2u);
+    EXPECT_EQ(p.strikes[1].strike, 34650);
+    EXPECT_DOUBLE_EQ(p.strikes[1].c, -2.39);
+    EXPECT_DOUBLE_EQ(p.strikes[1].p_above, 0.74465);
+    EXPECT_DOUBLE_EQ(p.fitted_lo_c, -2.5);
+    EXPECT_DOUBLE_EQ(p.fitted_hi_c, 6.0);
+    ASSERT_EQ(p.calibration_error.size(), 2u);
+    EXPECT_DOUBLE_EQ(p.calibration_error[1].mae, 0.0048);
+    EXPECT_EQ(params_json(p, std::nullopt)["strikes"], 2);
+}
+
+TEST(Params, RefusesAnIncompleteOrMalformedFile) {
+    EXPECT_THROW(params_from(with("2026-12-01T12:03:45Z", "x")), std::invalid_argument);
+    EXPECT_THROW(params_from(with(R"("fitted_range")", R"("range")")), std::invalid_argument)
+        << "the range is required, so it is never assumed";
+    EXPECT_THROW(params_from(with(R"("hi_c": 6.0)", R"("hi_c": -3.0)")), std::invalid_argument);
+    EXPECT_THROW(params_from(with(R"("p_above": 0.74465)", R"("p_above": 1.2)")),
+                 std::invalid_argument);
+    EXPECT_THROW(params_from(with(R"("strike": 3.465)", R"("strike": 3.455)")),
+                 std::invalid_argument)
+        << "strikes out of order";
+    EXPECT_THROW(params_from(with(R"("calibration_error")", R"("errors")")), std::invalid_argument);
+    EXPECT_THROW(params_from(with(R"("p_prev")", R"("mean")")), std::invalid_argument)
+        << "the old parametric file is refused, not half-read";
 }
 
 TEST(EventLog, EveryRecordHasTimeAndKind) {

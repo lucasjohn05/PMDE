@@ -33,13 +33,7 @@ std::vector<T> actions_of(const Output& o) {
     return out;
 }
 
-ModelParams params(double mean) {
-    ModelParams p;
-    p.event = "G";
-    p.mean = mean;
-    p.sigma = 0.004;
-    return p;
-}
+ModelParams params(double mean) { return test::normal_params("G", mean, 0.004); }
 
 // Two rungs around a mean of 3.4825: fair about 70% and 30%.
 struct Rig {

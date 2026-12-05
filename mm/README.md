@@ -11,11 +11,12 @@ Status: under construction. Not trading.
 ## How it works
 
 ```
-model params (mean, sigma, df) --> ladder_model --> fair value per strike (monotone)
+gas model's P(above) per strike --> ladder_model --> fair value per strike
+  + fitted range, calibration error   (isotonic, fitted range only, width per strike)
                                                           |
 Kalshi books --> book --> ladder --> consistency --> violation log
                             |                             |
-                            +------> quoter <-------------+  fair, uncertainty, inventory
+                            +------> quoter <-------------+  fair, width, inventory
                                        |  target bid/ask per strike
                                        v
                    order manager (replace on >= 1 tick) --> risk check --> orders

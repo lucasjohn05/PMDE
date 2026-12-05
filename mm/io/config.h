@@ -3,6 +3,7 @@
 #include <istream>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,10 @@ Config load_config(std::istream& in);
 
 // The active limits, for the event log's run line.
 nlohmann::json limits_json(const Config& c);
+
+// What the params file says, for the run line (the per-strike detail is in
+// the first fair record). `stale`: why it is stale, if it is.
+nlohmann::json params_json(const ModelParams& p, const std::optional<std::string>& stale);
 
 // The model params file (docs/model-params.md). Throws on a malformed file
 // or params that fail validate().

@@ -28,96 +28,124 @@ TEST(LadderModel, ParamsMustBeFromTheSessionsDay) {
     EXPECT_TRUE(params_stale(p, open, now)) << "from the future";
 }
 
-TEST(LadderModel, NormalCdf) {
-    EXPECT_NEAR(normal_cdf(0), 0.5, 1e-15);
-    EXPECT_NEAR(normal_cdf(1.959963984540054), 0.975, 1e-12);
-    EXPECT_NEAR(normal_cdf(-1), 0.15865525393145707, 1e-12);
-}
-
-TEST(LadderModel, StudentTCdfAgainstClosedForms) {
-    for (double t : {-30.0, -3.0, -0.7, 0.0, 0.25, 1.0, 4.0, 50.0}) {
-        // df = 1 is the Cauchy distribution.
-        EXPECT_NEAR(student_t_cdf(t, 1), 0.5 + std::atan(t) / std::numbers::pi, 1e-12) << t;
-        // df = 2 has a closed form too.
-        EXPECT_NEAR(student_t_cdf(t, 2), 0.5 + t / (2 * std::sqrt(2 + t * t)), 1e-12) << t;
-    }
-    // A table value: t(0.95, 5) = 2.015048.
-    EXPECT_NEAR(student_t_cdf(2.015048373, 5), 0.95, 1e-8);
-    // Large df tends to the normal.
-    EXPECT_NEAR(student_t_cdf(1.3, 1e6), normal_cdf(1.3), 1e-6);
-}
-
-ModelParams params(double mean, double sigma) {
+ModelParams three(double p0, double p1, double p2) {
     ModelParams p;
-    p.event = "G";
-    p.mean = mean;
-    p.sigma = sigma;
+    p.event = "E";
+    p.strikes = {{34800, -1.0, p0}, {34850, -0.5, p1}, {34900, 0.0, p2}};
+    p.fitted_lo_c = -2.5;
+    p.fitted_hi_c = 6.0;
+    p.calibration_error = {{-1.0, 0.01}, {1.0, 0.03}};
     return p;
 }
 
-// The rung pays on V > K with V on a 4-decimal grid: a forecast sitting
-// exactly on the strike, with almost no spread, settles No.
-TEST(LadderModel, StrictlyAboveOnAFourDecimalGrid) {
-    EXPECT_LT(prob_above(params(3.4800, 1e-7), 34800), 1e-9);
-    EXPECT_LT(prob_above(params(3.48004, 1e-7), 34800), 1e-9);      // rounds to 3.4800: No
-    EXPECT_GT(prob_above(params(3.48006, 1e-7), 34800), 1 - 1e-9);  // rounds to 3.4801: Yes
-    // With a real sigma the half-step shift is visible and small.
-    const double p = prob_above(params(3.4800, 0.003), 34800);
-    EXPECT_NEAR(p, 1 - normal_cdf(0.00005 / 0.003), 1e-12);
-    EXPECT_LT(p, 0.5);
+TEST(LadderModel, IsotonicPoolsAdjacentViolators) {
+    auto fit = [](std::vector<double> y) { return non_increasing(y); };
+    const auto pooled = fit({0.9, 0.95, 0.5});
+    ASSERT_EQ(pooled.size(), 3u);
+    EXPECT_DOUBLE_EQ(pooled[0], 0.925);
+    EXPECT_DOUBLE_EQ(pooled[1], 0.925);
+    EXPECT_DOUBLE_EQ(pooled[2], 0.5);
+    const auto f = fit({0.9, 0.8, 0.85, 0.86});
+    ASSERT_EQ(f.size(), 4u);
+    EXPECT_DOUBLE_EQ(f[0], 0.9);
+    for (std::size_t i = 1; i < 4; ++i) {
+        EXPECT_NEAR(f[i], (0.8 + 0.85 + 0.86) / 3, 1e-12) << "a later rise pools the earlier block";
+    }
+    EXPECT_EQ(fit({0.9, 0.9, 0.2}), (std::vector<double>{0.9, 0.9, 0.2})) << "already monotone";
+    EXPECT_TRUE(fit({}).empty());
 }
 
-TEST(LadderModel, PricesEveryStrikeMonotone) {
-    std::mt19937 rng(7);
-    std::uniform_real_distribution<double> mean(3.0, 4.0), sigma(0.0005, 0.05), df(1.0, 30.0);
-    std::vector<StrikeE4> strikes;
-    for (StrikeE4 k = 29000; k <= 41000; k += 50) {
-        strikes.push_back(k);
-    }
-    for (int i = 0; i < 200; ++i) {
-        ModelParams p = params(mean(rng), sigma(rng));
-        if (i % 2) {
-            p.df = df(rng);
+TEST(LadderModel, IsotonicIsMonotoneAndKeepsTheMean) {
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> u(0, 1);
+    for (int trial = 0; trial < 500; ++trial) {
+        std::vector<double> y(1 + static_cast<std::size_t>(trial % 20));
+        for (double& v : y) {
+            v = u(rng);
         }
-        auto fairs = price_ladder(p, strikes);
-        ASSERT_EQ(fairs.size(), strikes.size());
-        for (std::size_t j = 0; j < fairs.size(); ++j) {
-            EXPECT_EQ(fairs[j].strike, strikes[j]);
-            EXPECT_TRUE(valid_price(fairs[j].fair));
-            if (j > 0) {
-                EXPECT_LE(fairs[j].p_above, fairs[j - 1].p_above);
-                EXPECT_LE(fairs[j].fair, fairs[j - 1].fair);
+        const auto f = non_increasing(y);
+        ASSERT_EQ(f.size(), y.size());
+        double sy = 0, sf = 0;
+        for (std::size_t i = 0; i < y.size(); ++i) {
+            sy += y[i];
+            sf += f[i];
+            if (i > 0) {
+                ASSERT_LE(f[i], f[i - 1]) << "trial " << trial;
             }
         }
+        EXPECT_NEAR(sf, sy, 1e-9) << "pooling replaces values by their mean";
     }
 }
 
-TEST(LadderModel, FairIsRoundedBps) {
-    ModelParams p = params(3.4812, 0.003);
-    const std::vector<StrikeE4> strikes{34750, 34800, 34850};
-    auto fairs = price_ladder(p, strikes);
-    for (const auto& f : fairs) {
-        EXPECT_EQ(f.fair, static_cast<Price>(std::lround(f.p_above * 10000)));
-    }
-    // Middle strike: P(X >= 3.48505) with X ~ N(3.4812, 0.003).
-    EXPECT_NEAR(fairs[2].p_above, 1 - normal_cdf((3.48505 - 3.4812) / 0.003), 1e-12);
+TEST(LadderModel, FairsAreTheModelsProbabilitiesMadeMonotone) {
+    const ModelParams p = three(0.90, 0.95, 0.50);  // 3.485 above 3.480: a violation
+    const std::vector<StrikeE4> strikes{34800, 34850, 34900, 34950};
+    const auto f = price_ladder(p, strikes);
+    ASSERT_EQ(f.size(), 4u);
+    EXPECT_EQ(f[0].fair, 9250);
+    EXPECT_EQ(f[0].moved, 250);
+    EXPECT_EQ(f[1].fair, 9250);
+    EXPECT_EQ(f[1].moved, -250);
+    EXPECT_DOUBLE_EQ(f[1].p_raw, 0.95);
+    EXPECT_EQ(f[2].fair, 5000);
+    EXPECT_EQ(f[2].moved, 0);
+    EXPECT_TRUE(f[2].quotable());
+    EXPECT_EQ(f[3].why, NoFair::kNoForecast) << "a rung the model did not price";
+    EXPECT_FALSE(f[3].quotable());
+    EXPECT_STREQ(to_string(f[3].why), "no_forecast");
+    // The fit runs over every strike the model gave, not only our rungs.
+    const std::vector<StrikeE4> one{34850};
+    EXPECT_EQ(price_ladder(p, one)[0].fair, 9250);
+}
+
+TEST(LadderModel, OnlyTheFittedRangeIsQuotable) {
+    ModelParams p = three(0.9, 0.6, 0.3);
+    p.strikes[0].c = -2.51;
+    p.strikes[1].c = -2.5;  // the ends are inside
+    p.strikes[2].c = 6.01;
+    const std::vector<StrikeE4> strikes{34800, 34850, 34900};
+    const auto f = price_ladder(p, strikes);
+    EXPECT_EQ(f[0].why, NoFair::kOutsideFittedRange);
+    EXPECT_EQ(f[0].fair, 9000) << "still priced, for the log";
+    EXPECT_TRUE(f[1].quotable());
+    EXPECT_EQ(f[2].why, NoFair::kOutsideFittedRange);
+    EXPECT_STREQ(to_string(f[2].why), "outside_fitted_range");
+}
+
+TEST(LadderModel, CalibrationErrorIsInterpolatedInC) {
+    const ModelParams p = three(0.9, 0.6, 0.3);  // 0.01 at -1c, 0.03 at +1c
+    EXPECT_NEAR(calibration_error_at(p, 0.0), 0.02, 1e-12);
+    EXPECT_NEAR(calibration_error_at(p, 0.5), 0.025, 1e-12);
+    EXPECT_DOUBLE_EQ(calibration_error_at(p, -5.0), 0.01) << "flat beyond the ends";
+    EXPECT_DOUBLE_EQ(calibration_error_at(p, 5.0), 0.03);
+    const std::vector<StrikeE4> strikes{34850};
+    EXPECT_NEAR(price_ladder(p, strikes)[0].calibration_error, 0.015, 1e-12);
 }
 
 TEST(LadderModel, RejectsBadParamsAndUnsortedStrikes) {
-    EXPECT_TRUE(validate(params(3.48, 0)).has_value());
-    EXPECT_TRUE(validate(params(-1, 0.01)).has_value());
-    EXPECT_TRUE(validate(params(NAN, 0.01)).has_value());
-    ModelParams t = params(3.48, 0.01);
-    t.df = 0.5;
-    EXPECT_TRUE(validate(t).has_value());
-    t.df = 4;
-    EXPECT_FALSE(validate(t).has_value());
-    t.mean_se = -1;
-    EXPECT_TRUE(validate(t).has_value());
-    const std::vector<StrikeE4> unsorted{34900, 34800};
-    EXPECT_THROW(price_ladder(params(3.48, 0.01), unsorted), std::invalid_argument);
-    EXPECT_THROW(price_ladder(params(3.48, 0), std::vector<StrikeE4>{34800}),
-                 std::invalid_argument);
+    EXPECT_EQ(validate(three(0.9, 0.6, 0.3)), std::nullopt);
+    ModelParams p = three(0.9, 0.6, 0.3);
+    std::swap(p.strikes[0], p.strikes[1]);
+    EXPECT_TRUE(validate(p));
+    p = three(0.9, 0.6, 1.2);
+    EXPECT_TRUE(validate(p)) << "not a probability";
+    p = three(0.9, 0.6, 0.3);
+    p.fitted_lo_c = 7;
+    EXPECT_TRUE(validate(p)) << "range backwards";
+    p = three(0.9, 0.6, 0.3);
+    p.calibration_error.clear();
+    EXPECT_TRUE(validate(p));
+    p = three(0.9, 0.6, 0.3);
+    p.calibration_error[1].c = -2;
+    EXPECT_TRUE(validate(p));
+    p = three(0.9, 0.6, 0.3);
+    p.event.clear();
+    EXPECT_TRUE(validate(p));
+    const std::vector<StrikeE4> backwards{34900, 34800};
+    EXPECT_THROW(price_ladder(three(0.9, 0.6, 0.3), backwards), std::invalid_argument);
+    p = three(0.9, 0.6, 0.3);
+    p.strikes.clear();
+    EXPECT_THROW(price_ladder(p, backwards), std::invalid_argument);
 }
 
 }  // namespace

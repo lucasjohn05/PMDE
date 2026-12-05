@@ -108,6 +108,8 @@ nearest the mean by up to the probability of a tie.
 
 ## D11. Monotone by construction: one CDF, then a running minimum
 
+**Superseded by D42**: the engine no longer has a CDF; monotonicity comes from an isotonic fit.
+
 **What.** Every strike's probability comes from the same distribution,
 evaluated at ascending strikes. A running minimum then guards against
 the CDF's last-bit noise, and the rounding to bps is monotone too.
@@ -119,6 +121,8 @@ That is where the gas model's grid of logistic fits needs a `monotone()`
 pass.
 
 ## D12. Student-t CDF written here, via the incomplete beta
+
+**Superseded by D42**: the t CDF left the engine with the parametric params.
 
 **What.** `student_t_cdf` uses the regularized incomplete beta function
 (Lentz continued fraction, Numerical Recipes 6.4), about 60 lines. It is
@@ -187,6 +191,8 @@ testable as a value (`strategy_test.cpp`).
 replay, and the CLAUDE.md rules out an exchange interface anyway.
 
 ## D18. Quote width: base plus the fair value's sensitivity to the mean error
+
+**Superseded by D42**: width now comes from the model's calibration error.
 
 **What.** half-spread = base (2c) + k x |P(K; mean + se) - P(K; mean - se)| / 2,
 capped (20c). `mean_se` comes from the params file.
@@ -561,4 +567,53 @@ during the session is fine. Using the file's modification time: copying
 the file changes it, and `as_of` is what the forecast claims for itself.
 **Not done: wiring the gas model.** It cannot produce (mean, sigma, df);
 open-questions Q1 lists what is missing and the two ways forward.
+
+## D42. The engine quotes the gas model's own per-strike probabilities
+
+**What.** The params file now carries the gas model's P(above strike) for
+each strike, its fitted range and its calibration error per threshold
+(docs/model-params.md), written by `gas.mm_params` from the paper trader's
+day file. Three rules: (1) the probabilities are made non-increasing in
+the strike by isotonic regression (pool adjacent violators, over every
+strike the model priced), and each rung logs how far it moved; (2) a rung
+is quoted only if the model priced its strike and its c is inside the
+fitted range, and every other rung is logged with the reason; (3)
+half-spread = max(min_half_spread, k x calibration error at c), defaults
+1c and 1.0. The engine no longer has a distribution: the normal and t
+CDFs, `mean_se` and the sensitivity-based width are gone.
+**Why.** The model is 33 logistic regressions on a grid of thresholds. Its
+scores are for those probabilities, so quoting them directly is the
+version of the model that was validated; fitting a distribution to them
+would be a new model (open-questions Q1 (b) keeps that as future work).
+Outside the fitted range each threshold is a base rate that knows nothing
+about the day, and the edge check shows the model is worst there.
+**Calibration error as width.** It is the binned expected calibration
+error of the walk-forward predictions at each threshold: 0.06c to 3.2c,
+largest just below yesterday's price. It measures how far the model's
+probabilities have been from frequencies, not how much better they are
+than the market's; docs/edge-check.md answers that, and on the live days
+they were not better.
+**Isotonic and not a running minimum.** A running minimum lets one high
+value drag every later strike down to it; pooling moves the violating
+values toward each other, the least-squares answer. Equal weights: the
+model gives no per-strike confidence.
+**Rejected.** Reading the day file in C++: it holds 51 areas and paper
+trading state, and the fitted range and calibration error are not in it.
+Changing the paper trader to write them: that means a deploy to the
+droplet, which is read-only from here. Interpolating the model's grid for
+strikes it did not price (Kalshi adds rungs during the day): the rung
+is not quoted instead, and the log says so.
+
+## D43. The baseline writes the same format, with a flat calibration error
+
+**What.** `analysis/baseline_params.py` keeps its drift forecast (t with 4
+degrees of freedom) and now writes P(above) for each of the event's
+strikes, the half-step shift for V > K included, a fitted range covering
+every strike, and a flat calibration error `--error` (default 0.02, the
+old 2c default half-spread). Its source says the error is not measured.
+**Why.** One format, one code path in the engine. Replays of days the gas
+model did not predict (26DEC05) still run, and gave the same result as
+before: 0 fills, the same seven strikes skipped by the gap guard.
+**Rejected.** Measuring the baseline's own calibration error: the baseline
+exists to make replays run, not to be quoted on.
 

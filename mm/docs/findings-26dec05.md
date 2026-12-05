@@ -15,9 +15,14 @@ series API gives (decisions D38): no maker fee.
 - **Trades: the whole session, 13:00Z to 04:59Z.** 3,282 prints from
   REST `/markets/trades`. Before 03:14Z there is no book, so the strategy
   cannot quote and the trades fill nothing.
-- **Params:** `analysis/baseline_params.py`, a drift baseline (mean
-  $3.4978, sigma 0.0144, Student-t df 4, mean_se 0.0072). **This is not the
-  gas model's forecast**, which does not write params yet.
+- **Params:** `analysis/baseline_params.py`, a drift baseline (location
+  $3.4978, scale 0.0144, Student-t df 4). **This is not the gas model's
+  forecast**: the paper trader made no prediction for 26DEC05 (the
+  droplet's disk was full). Since decisions D42-D43 the baseline writes
+  per-strike probabilities with a flat 2c calibration error. Rerun in that
+  format, the guarded result is unchanged: 0 fills, the same seven strikes
+  skipped. The width (2c base plus `mean_se`) behind the table below is
+  gone.
 - **Fees:** `quadratic` x1, from GET /series/KXAAAGASD: taker 0.07 x C x
   P x (1-P), no maker fee. The first version charged an assumed 0.0175 on
   maker fills (the old open-questions Q2): $0.08 and $0.11 that do not

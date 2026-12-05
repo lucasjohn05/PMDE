@@ -122,6 +122,25 @@ int run(const app::Args& args) {
     if (live && stale) {
         throw std::runtime_error("params file is stale (" + *stale + "): write today's");
     }
+    {
+        std::vector<StrikeE4> strikes;
+        for (const auto& r : rungs) {
+            strikes.push_back(r.strike);
+        }
+        int quotable = 0, outside = 0, missing = 0, moved = 0;
+        Price most = 0;
+        for (const StrikeFair& f : price_ladder(params, strikes)) {
+            quotable += f.quotable();
+            outside += f.why == NoFair::kOutsideFittedRange;
+            missing += f.why == NoFair::kNoForecast;
+            moved += f.moved != 0;
+            most = std::max(most, std::abs(f.moved));
+        }
+        std::cerr << "mm_live: " << quotable << " of " << strikes.size() << " strikes quotable ("
+                  << outside << " outside the fitted range " << params.fitted_lo_c << "c to "
+                  << params.fitted_hi_c << "c, " << missing << " with no forecast); "
+                  << "the isotonic fit moved " << moved << ", by up to " << most << " bps\n";
+    }
     // Fees: from Kalshi, for the event's own series, or not at all.
     const std::string series = reader.event(params.event).value("series_ticker", "");
     if (series != cfg.series) {
@@ -202,13 +221,7 @@ int run(const app::Args& args) {
                      {"balance_e4", balance},
                      {"strikes", tickers.size()},
                      {"fits", fits}}},
-                   {"params",
-                    {{"mean", params.mean},
-                     {"sigma", params.sigma},
-                     {"df", params.df ? json(*params.df) : json(nullptr)},
-                     {"mean_se", params.mean_se},
-                     {"as_of", io::format_rfc3339_ms(params.as_of)},
-                     {"stale", stale ? json(*stale) : json(nullptr)}}}});
+                   {"params", io::params_json(params, stale)}});
 
     Strategy strategy(cfg.strategy);
     for (const auto& r : rungs) {

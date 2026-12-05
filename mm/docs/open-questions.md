@@ -6,45 +6,22 @@ the bottom with how they were resolved.
 
 ## Open
 
-### Q1. The gas model cannot write a params file (reviewed 2026-12-05)
+### Q1. A parametric forecast from the gas model (future work; (a) done 2026-12-05)
 
-`CLAUDE.md` says the gas model (`pmde/gas`) writes a daily params file:
-mean, sigma, and df for a Student-t. It cannot. What is missing, from
-`gas/paper/predict.py`, `gas/paper/model.json` (exported 2026-11-13) and
-`gas/reports/model.md`:
-
-1. **No distribution parameters.** The model estimates
-   `P(change > c)` for the one-day change, one logistic regression per
-   threshold c = -8.0, -7.5, ..., +8.0 cents (33 of them). The
-   probabilities are Platt-calibrated and forced monotone. Nothing in it
-   estimates a mean, a scale or a tail parameter.
-2. **No `mean_se`.** There is no uncertainty estimate for the forecast
-   itself, which the quoter uses to widen quotes.
-3. **Fitted only near the middle.** Nationally the classifiers are fitted
-   for c from -2.5c to +6.0c. Outside that range each threshold is a
-   constant base rate that knows nothing about today. A 17-strike ladder
-   spans 8c, so some rungs usually fall outside it.
-4. **Where it runs.** The predictions are made by the paper trader on
-   the droplet (`python3 -m paper.run`). It writes a probability per rung
-   for every ladder, national included, to `/opt/gas/state/days/<date>.json`
-   before the open. `gas/` is a separate repo, excluded from this one, and
-   its `CLAUDE.md` keeps the droplet read-only.
-
-Turning the grid into (mean, sigma, df) means fitting a distribution to it.
-That is a new model that has not been validated walk-forward. The model's
-scores (Brier 0.0474 nationally) are for the grid probabilities, not for
-any fitted curve. So none was fitted.
-
-**Assumption.** Until this is settled, ladder-mm quotes only from
-`analysis/baseline_params.py`'s drift baseline, and the 26DEC05 finding
-says not to quote on it (docs/findings-26dec05.md).
-**To settle (your call).**
-(a) ladder-mm reads the model's per-strike probabilities in place of
-(mean, sigma, df). This changes the model boundary in CLAUDE.md. Quote
-width would need a new source, since there is no `mean_se`.
-(b) The gas model gains a distributional output, such as a Student-t
-fitted to its walk-forward residuals. It would be validated against the
-grid's Brier before ladder-mm uses it.
+The gas model (`pmde/gas`) estimates P(change > c) on a grid of 33
+thresholds with one logistic regression each. It has no mean, scale, tail
+parameter or forecast standard error, and nationally it is fitted only
+for c from -2.5c to +6.0c.
+**Decided (a), built (decisions D42).** ladder-mm reads the model's own
+per-strike probabilities, its fitted range and its per-threshold
+calibration error (docs/model-params.md), written by `gas.mm_params`.
+**Still open, (b), future work.** A distributional output from the gas
+model (for example a Student-t fitted to its walk-forward residuals),
+validated walk-forward against the grid's Brier before ladder-mm uses it.
+It would give probabilities for strikes the model did not price (rungs
+Kalshi adds during the day, which are not quoted now) and a principled
+width. It would be written in the same per-strike format, so the engine
+would not change.
 
 ### Q2. Do makers pay a fee on a `quadratic` series? (closed 2026-12-05, pending one fill)
 

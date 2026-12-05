@@ -1,11 +1,11 @@
-{"event":"G","fees":{"fee_multiplier_ppm":1000000,"fee_type":"quadratic","maker_rate_ppm":0,"series":"KXAAAGASD","taker_rate_ppm":70000},"kind":"run","latency_ms":250,"mode":"replay","params":{"df":null,"mean":3.4825,"mean_se":0.0,"sigma":0.004},"queue":"front_of_queue","t":0}
-{"event":"G","kind":"fair","rungs":[{"fair":7299,"market":"G-3.480","p_above":0.7298965009987699,"sensitivity":0,"strike_e4":34800}],"t":1000}
+{"event":"G","fees":{"fee_multiplier_ppm":1000000,"fee_type":"quadratic","maker_rate_ppm":0,"series":"KXAAAGASD","taker_rate_ppm":70000},"kind":"run","latency_ms":250,"limits":{"daily_loss_cap_e4":250000,"max_gross_contracts":null,"max_net_exposure":50,"max_order_size":10,"max_position_per_strike":25,"max_price":9900,"min_price":100,"profile":"","quote_size":5},"max_fair_market_gap":10000,"mode":"replay","params":{"as_of":"1970-01-01T00:00:00.000Z","fitted_range_c":[-1000.0,1000.0],"source":"test: normal(3.4825, 0.004)","stale":null,"strikes":7},"queue":"front_of_queue","t":0}
+{"event":"G","kind":"fair","rungs":[{"c":-0.25,"calibration_error":0.02,"fair":7299,"half_spread":200,"market":"G-3.480","moved":0,"p_above":0.7298965009987699,"p_raw":0.7298965009987699,"quoted":true,"strike_e4":34800,"why":null}],"t":1000}
 {"ask":null,"bid":null,"fair":7299,"half_spread":200,"kind":"quote","market":"G-3.480","size":5,"skew":0,"t":1000}
 {"ask":4000,"ask_size_centi":500,"bid":3800,"bid_size_centi":1000,"kind":"top","market":"G-3.480","t":1000,"trusted":true}
 {"ask":7500,"bid":3900,"fair":7299,"half_spread":200,"kind":"quote","market":"G-3.480","size":5,"skew":0,"t":1000}
 {"client_id":"replay-1","kind":"place","market":"G-3.480","price":3900,"side":"buy","size":5,"t":1000}
 {"client_id":"replay-2","kind":"place","market":"G-3.480","price":7500,"side":"sell","size":5,"t":1000}
-{"event":"G","kind":"fair","rungs":[{"fair":7299,"market":"G-3.480","p_above":0.7298965009987699,"sensitivity":0,"strike_e4":34800},{"fair":2619,"market":"G-3.485","p_above":0.26189960497695364,"sensitivity":0,"strike_e4":34850}],"t":1000}
+{"event":"G","kind":"fair","rungs":[{"c":-0.25,"calibration_error":0.02,"fair":7299,"half_spread":200,"market":"G-3.480","moved":0,"p_above":0.7298965009987699,"p_raw":0.7298965009987699,"quoted":true,"strike_e4":34800,"why":null},{"c":0.25,"calibration_error":0.02,"fair":2619,"half_spread":200,"market":"G-3.485","moved":0,"p_above":0.26189960497695364,"p_raw":0.26189960497695364,"quoted":true,"strike_e4":34850,"why":null}],"t":1000}
 {"ask":4600,"ask_size_centi":1000,"bid":3500,"bid_size_centi":1000,"kind":"top","market":"G-3.485","t":1000,"trusted":true}
 {"ask":3600,"bid":2400,"fair":2619,"half_spread":200,"kind":"quote","market":"G-3.485","size":5,"skew":0,"t":1000}
 {"client_id":"replay-3","kind":"place","market":"G-3.485","price":2400,"side":"buy","size":5,"t":1000}

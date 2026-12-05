@@ -14,7 +14,7 @@ the latest market data. The `run` and `exit` lines are local time.
 | kind | when | fields |
 |---|---|---|
 | `run` | first line | `mode` (replay/live/dry_run), `event`, `queue`, `latency_ms`, `params` |
-| `fair` | new params or a new rung | `event`, `rungs`: `market`, `strike_e4`, `p_above`, `fair`, `sensitivity` |
+| `fair` | new params or a new rung | `event`, `rungs`: `market`, `strike_e4`, `quoted`, `why` (`outside_fitted_range`, `no_forecast`, or null); if the model priced the strike, also `c`, `p_raw` (as written), `p_above` (after the isotonic fit), `fair`, `moved` (bps the fit moved it), `calibration_error`, `half_spread` |
 | `top` | a rung's best bid/ask, size or trust changed | `market`, `bid`, `ask` (null if empty), `bid_size_centi`, `ask_size_centi`, `trusted` |
 | `quote` | our target on a rung changed | `market`, `bid`, `ask` (null: not quoting that side), `size`, `fair`, `half_spread`, `skew` |
 | `place` | an order sent | `client_id`, `market`, `side` (buy/sell YES), `price`, `size` |

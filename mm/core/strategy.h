@@ -48,7 +48,7 @@ struct FairLog {  // a new fair value for every rung, on new params or rungs
     std::string event;
     std::vector<std::string> markets;
     std::vector<StrikeFair> fairs;
-    std::vector<Price> sensitivity;
+    std::vector<Price> half_spreads;
 };
 struct TopLog {  // a rung's best bid or ask changed (or its trust)
     TimeMs ts;
@@ -176,8 +176,7 @@ class Strategy {
     OrderManager orders_;
     ViolationTracker violations_;
     std::optional<ModelParams> params_;
-    std::vector<StrikeFair> fairs_;   // aligned with ladder_.rungs()
-    std::vector<Price> sensitivity_;  // aligned with ladder_.rungs()
+    std::vector<StrikeFair> fairs_;  // aligned with ladder_.rungs()
     std::map<std::string, TopLog> last_top_;
     std::map<std::string, TargetQuote> last_target_;
     std::set<std::string> skipping_;  // rungs not quoted on the fair-market gap

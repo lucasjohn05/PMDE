@@ -278,11 +278,7 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
                      {"fees", io::to_json(fees)},
                      {"max_fair_market_gap", cfg.strategy.max_fair_market_gap},
                      {"limits", io::limits_json(cfg)},
-                     {"params",
-                      {{"mean", params.mean},
-                       {"sigma", params.sigma},
-                       {"df", params.df ? nlohmann::json(*params.df) : nullptr},
-                       {"mean_se", params.mean_se}}}});
+                     {"params", io::params_json(params, std::nullopt)}});
 
     while (auto item = source.next()) {
         const TimeMs ts = ts_of(item->event);
