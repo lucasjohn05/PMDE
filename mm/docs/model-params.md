@@ -28,5 +28,15 @@ one file per event; ladder-mm reads it and never forecasts anything itself.
 puts the mass of a value landing exactly on a strike on No, as the rule
 says (docs/contract.md). The probabilities never rise with the strike.
 
-Until the gas model writes this file (open-questions Q1),
-`analysis/baseline_params.py` writes a naive one from settled history.
+## Freshness
+
+`mm_live` compares `as_of` with the session's open (the earliest
+`open_time` of the event's rungs). A file is fresh if it was made on or
+after 00:00 UTC of the opening day, and not after now. A forecast from
+the day before belongs to the previous session. `--live` refuses a stale
+file, and a missing file fails before anything else. A dry run prints
+the staleness and runs anyway. The run line logs `as_of` and `stale`.
+
+The gas model cannot write this file yet (open-questions Q1 lists what is
+missing). Until it can, `analysis/baseline_params.py` writes a naive one
+from settled history.

@@ -21,10 +21,17 @@ struct ModelParams {
                                // scale, not the standard deviation.
     std::optional<double> df;  // degrees of freedom: Student-t if set, else normal
     double mean_se = 0;        // standard error of `mean`, dollars (>= 0); drives quote width
+    TimeMs as_of = 0;          // when the forecast was made
 };
 
 // Why params cannot be used, or nullopt if they can.
 std::optional<std::string> validate(const ModelParams& p);
+
+// Why params are too old (or too new) for the session that opens at
+// session_open, or nullopt if they are fresh. Fresh means made on or after
+// 00:00 UTC of the session's opening day, and not after `now`. The previous
+// day's session opened the day before, so its file fails.
+std::optional<std::string> params_stale(const ModelParams& p, TimeMs session_open, TimeMs now);
 
 // P(V > K) for one strike, with V reported on AAA's 4-decimal grid.
 double prob_above(const ModelParams& p, StrikeE4 strike);

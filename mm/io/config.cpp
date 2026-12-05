@@ -189,6 +189,12 @@ ModelParams load_params(std::istream& in) {
         throw std::invalid_argument("params: event, as_of, mean and sigma are required");
     }
     p.event = j["event"].get<std::string>();
+    const auto as_of =
+        j["as_of"].is_string() ? parse_rfc3339_ms(j["as_of"].get<std::string>()) : std::nullopt;
+    if (!as_of) {
+        throw std::invalid_argument("params: as_of must be an RFC 3339 time");
+    }
+    p.as_of = *as_of;
     p.mean = std::numeric_limits<double>::quiet_NaN();
     read_double(j, "mean", p.mean, 0, 100);
     read_double(j, "sigma", p.sigma, 0, 100);

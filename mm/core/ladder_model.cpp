@@ -101,6 +101,18 @@ std::optional<std::string> validate(const ModelParams& p) {
     return std::nullopt;
 }
 
+std::optional<std::string> params_stale(const ModelParams& p, TimeMs session_open, TimeMs now) {
+    constexpr TimeMs kDayMs = 24LL * 3600 * 1000;
+    const TimeMs day_start = session_open - ((session_open % kDayMs) + kDayMs) % kDayMs;
+    if (p.as_of < day_start) {
+        return "made before the session's opening day (UTC)";
+    }
+    if (p.as_of > now) {
+        return "as_of is in the future";
+    }
+    return std::nullopt;
+}
+
 double prob_above(const ModelParams& p, StrikeE4 strike) {
     // AAA reports V to four decimals, and a rung pays on V > K strictly
     // (docs/contract.md). With V the continuous forecast X rounded to the

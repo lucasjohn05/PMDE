@@ -10,6 +10,24 @@
 namespace mm {
 namespace {
 
+TEST(LadderModel, ParamsMustBeFromTheSessionsDay) {
+    // KXAAAGASD-26DEC05 opens 2026-12-04T13:00:00Z.
+    const TimeMs day = 1'796'342'400'000;  // 2026-12-04T00:00:00Z
+    const TimeMs open = day + 13 * 3'600'000;
+    const TimeMs now = open + 3'600'000;
+    ModelParams p;
+    p.as_of = day + 12 * 3'600'000 + 30 * 60'000;  // 12:30Z, before the open
+    EXPECT_EQ(params_stale(p, open, now), std::nullopt);
+    p.as_of = day;
+    EXPECT_EQ(params_stale(p, open, now), std::nullopt) << "midnight counts";
+    p.as_of = day - 1;
+    EXPECT_TRUE(params_stale(p, open, now)) << "yesterday's file";
+    p.as_of = day - 24 * 3'600'000 + 12 * 3'600'000;  // the previous session's forecast
+    EXPECT_TRUE(params_stale(p, open, now));
+    p.as_of = now + 1;
+    EXPECT_TRUE(params_stale(p, open, now)) << "from the future";
+}
+
 TEST(LadderModel, NormalCdf) {
     EXPECT_NEAR(normal_cdf(0), 0.5, 1e-15);
     EXPECT_NEAR(normal_cdf(1.959963984540054), 0.975, 1e-12);

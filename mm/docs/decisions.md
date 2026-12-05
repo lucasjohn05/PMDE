@@ -545,3 +545,20 @@ change with the market; the gross limit adapts). Checking the
 collateral in dry run too (a dry run commits nothing; it prints the
 figures, so you see whether --live would start).
 
+## D41. --live refuses a params file older than the session's day
+
+**What.** `ModelParams` now carries `as_of` (until now it was required in
+the file but never read). `params_stale` (core/ladder_model.h) checks it
+against the session's open and the time now. `mm_live --live` refuses a
+stale file; a dry run prints the staleness and runs anyway.
+**Why that cutoff.** The session for event D opens at D-1 13:00Z. A
+forecast for it needs AAA's value for D-1, which is published the morning
+of D-1. "Made on or after 00:00 UTC of the opening day" is the plainest
+rule that rejects the previous day's file and accepts a forecast written
+in the hours before the open.
+**Rejected.** Requiring `as_of` before the open: a forecast refreshed
+during the session is fine. Using the file's modification time: copying
+the file changes it, and `as_of` is what the forecast claims for itself.
+**Not done: wiring the gas model.** It cannot produce (mean, sigma, df);
+open-questions Q1 lists what is missing and the two ways forward.
+

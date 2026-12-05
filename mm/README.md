@@ -116,8 +116,11 @@ build/app/mm_live --params data/KXAAAGASD-26DEC06.params.json \
 
 This is a dry run: nothing is sent. Orders go to the paper-fill model,
 filled by live trades, and the log reads with `analysis/mm_report.py`
-like a backtest's. `--live` sends real orders; it refuses to start if the
-event has open positions or resting orders. It quotes only once our fill
+like a backtest's. `--live` sends real orders. It refuses to start if the
+event has open positions or resting orders, if the limits' worst-case
+collateral is over the balance, or if the params file was made before the
+session's day (docs/model-params.md). The gas model cannot write that
+file yet (docs/open-questions.md, Q1). It quotes only once our fill
 feed is connected and positions reconcile with Kalshi's, and halts
 whenever that feed drops (decisions D31 to D36).
 

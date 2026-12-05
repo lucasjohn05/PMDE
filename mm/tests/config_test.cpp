@@ -89,9 +89,11 @@ TEST(Params, LoadsAndValidates) {
     EXPECT_EQ(p.event, "KXAAAGASD-26DEC05");
     EXPECT_DOUBLE_EQ(p.mean, 3.4812);
     EXPECT_EQ(p.df, 5.0);
-    std::istringstream no_sigma(R"({"event":"E","as_of":"x","mean":3.48})");
+    std::istringstream bad_time(R"({"event":"E","as_of":"x","mean":3.48,"sigma":0.003})");
+    EXPECT_THROW(load_params(bad_time), std::invalid_argument);
+    std::istringstream no_sigma(R"({"event":"E","as_of":"2026-12-04T12:30:00Z","mean":3.48})");
     EXPECT_THROW(load_params(no_sigma), std::invalid_argument);
-    std::istringstream bad(R"({"event":"E","as_of":"x","mean":3.48,"sigma":0})");
+    std::istringstream bad(R"({"event":"E","as_of":"2026-12-04T12:30:00Z","mean":3.48,"sigma":0})");
     EXPECT_THROW(load_params(bad), std::invalid_argument);
 }
 

@@ -108,9 +108,19 @@ int run(const app::Args& args) {
               [](const auto& a, const auto& b) { return a.strike < b.strike; });
     std::vector<std::string> tickers;
     TimeMs close_ms = 0;
+    TimeMs open_ms = rungs.front().open_ms;
     for (const auto& r : rungs) {
         tickers.push_back(r.ticker);
         close_ms = std::max(close_ms, r.close_ms);
+        open_ms = std::min(open_ms, r.open_ms);
+    }
+    // A forecast from before this session's day is not this session's.
+    const auto stale = params_stale(params, open_ms, io::system_clock_ms());
+    std::cerr << "mm_live: params for " << params.event << " as of "
+              << io::format_rfc3339_ms(params.as_of) << ", session opened "
+              << io::format_rfc3339_ms(open_ms) << (stale ? ": STALE, " + *stale : "") << "\n";
+    if (live && stale) {
+        throw std::runtime_error("params file is stale (" + *stale + "): write today's");
     }
     // Fees: from Kalshi, for the event's own series, or not at all.
     const std::string series = reader.event(params.event).value("series_ticker", "");
@@ -196,7 +206,9 @@ int run(const app::Args& args) {
                     {{"mean", params.mean},
                      {"sigma", params.sigma},
                      {"df", params.df ? json(*params.df) : json(nullptr)},
-                     {"mean_se", params.mean_se}}}});
+                     {"mean_se", params.mean_se},
+                     {"as_of", io::format_rfc3339_ms(params.as_of)},
+                     {"stale", stale ? json(*stale) : json(nullptr)}}}});
 
     Strategy strategy(cfg.strategy);
     for (const auto& r : rungs) {
