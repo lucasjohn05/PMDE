@@ -27,6 +27,10 @@ Config load_config(std::istream& in);
 // or params that fail validate().
 ModelParams load_params(std::istream& in);
 
+// The config's names for the paper-fill queue models (README, "Paper fills").
+QueueModel parse_queue_model(const std::string& name);
+const char* to_string(QueueModel q);
+
 // One market from the event's market list (analysis/fetch_trades.py writes
 // <event>.markets.json from GET /events/<event>).
 struct MarketInfo {

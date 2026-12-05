@@ -56,11 +56,18 @@ Two other simplifications are also optimistic:
 ```
 python -m analysis.fetch_trades KXAAAGASD-26DEC05 --out data/     # trades + markets
 python -m analysis.baseline_params KXAAAGASD-26DEC05 --out data/  # until the gas model writes params
-build/app/mm_replay --session KXAAAGASD-26DEC05.jsonl     --params data/KXAAAGASD-26DEC05.params.json     --trades data/KXAAAGASD-26DEC05.trades.jsonl     --markets data/KXAAAGASD-26DEC05.markets.json     --config config/ladder-mm.json --log events.jsonl
+for q in front_of_queue through_only; do
+  build/app/mm_replay --session KXAAAGASD-26DEC05.jsonl       --params data/KXAAAGASD-26DEC05.params.json       --trades data/KXAAAGASD-26DEC05.trades.jsonl       --markets data/KXAAAGASD-26DEC05.markets.json       --config config/ladder-mm.json --queue $q --log data/events.$q.jsonl
+  python -m analysis.mm_report data/events.$q.jsonl       --markets data/KXAAAGASD-26DEC05.markets.json --out data/report.$q
+done
 ```
 
-Without `--params`, `mm_replay` prints the ladder inconsistency report only.
-The event log format is in `docs/event-log.md`.
+`analysis/mm_report.py` recomputes everything from the event log: P&L
+after fees, markouts at 1 and 15 minutes and at settlement, fill rate by
+strike and by distance from fair, Brier score against the market mid, max
+drawdown, and inventory over time. Without `--params`, `mm_replay` prints
+the ladder inconsistency report only. The event log format is in
+`docs/event-log.md`.
 
 ## Build and test
 

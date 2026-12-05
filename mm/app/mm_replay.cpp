@@ -9,7 +9,10 @@
 //   mm_replay --session KXAAAGASD-26DEC05.jsonl --params params.json \
 //             --trades KXAAAGASD-26DEC05.trades.jsonl \
 //             [--markets KXAAAGASD-26DEC05.markets.json] [--config ladder-mm.json] \
-//             --log events.jsonl
+//             [--queue front_of_queue|through_only] --log events.jsonl
+//
+// --queue overrides the config's fill_sim.queue, so both bounds on the
+// paper fills can be run from one config.
 //
 // --markets supplies results (to settle at the end) and close times (to
 // stop quoting stop_before_close_ms before the close).
@@ -187,6 +190,9 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
     if (close_ms > 0) {
         cfg.strategy.stop_quoting_at = close_ms - cfg.stop_before_close_ms;
     }
+    if (auto q = args.get("queue")) {
+        cfg.fill_sim.queue = io::parse_queue_model(*q);
+    }
     cfg.strategy.order_prefix = "replay";
 
     std::ofstream log_file(args.require("log"));
@@ -229,8 +235,7 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
                      {"kind", "run"},
                      {"mode", "replay"},
                      {"event", params.event},
-                     {"queue", cfg.fill_sim.queue == QueueModel::kFrontOfQueue ? "front_of_queue"
-                                                                               : "through_only"},
+                     {"queue", io::to_string(cfg.fill_sim.queue)},
                      {"latency_ms", cfg.fill_sim.latency_ms},
                      {"params",
                       {{"mean", params.mean},
@@ -292,8 +297,8 @@ int run_strategy(const app::Args& args, std::istream& session_file) {
 int main(int argc, char** argv) {
     try {
         const mm::app::Args args(
-            argc, argv, {"session", "trades", "episodes", "params", "markets", "config", "log"},
-            {});
+            argc, argv,
+            {"session", "trades", "episodes", "params", "markets", "config", "log", "queue"}, {});
         std::ifstream session(args.require("session"));
         if (!session) {
             throw std::runtime_error("cannot open " + args.require("session"));

@@ -43,3 +43,15 @@ add_test(NAME mm_replay.backtest
                  --log ${CMAKE_CURRENT_BINARY_DIR}/backtest_events.jsonl)
 set_tests_properties(mm_replay.backtest PROPERTIES
     PASS_REGULAR_EXPRESSION "1 fills, 5 contracts, fees [$]0.0300.*P&L after fees, settled: [$]3.0200")
+
+# The pessimistic bound: the 3.0s print is at our 39c, not through it, so
+# nothing fills.
+add_test(NAME mm_replay.backtest_through_only
+         COMMAND mm_replay --session ${CMAKE_CURRENT_SOURCE_DIR}/data/violation_session.jsonl
+                 --params ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_params.json
+                 --trades ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_trades.jsonl
+                 --markets ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_markets.json
+                 --queue through_only
+                 --log ${CMAKE_CURRENT_BINARY_DIR}/backtest_through_only.jsonl)
+set_tests_properties(mm_replay.backtest_through_only PROPERTIES
+    PASS_REGULAR_EXPRESSION "0 fills, 0 contracts.*settled: [$]0.0000")

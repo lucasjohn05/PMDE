@@ -253,3 +253,40 @@ number that hides the assumption.
 **Why.** Price x contracts is then Money with no conversion and no rounding.
 Rounding the fee per fill, not per day, matches the fee schedule's "per
 order" and errs high.
+
+## D25. Analysis recomputes everything from the event log, in stdlib Python
+
+**What.** `analysis/mm_report.py` reads only the event log (and, optionally,
+the event's results). It rebuilds positions, cash, fees, marks and orders
+from the records and never reads `mm_replay`'s printed numbers. One test
+runs it on the log of the C++ end-to-end backtest and requires the same
+$3.02.
+**Why.** Two independent computations of P&L that must agree catch
+accounting bugs in either. Reading only the log means a live day and a
+replayed day are analysed by the same code. The stdlib keeps the
+dependency list at the four libraries CLAUDE.md allows.
+**Rejected.** pandas/numpy: convenient, but a new dependency for a few
+hundred lines of arithmetic.
+
+## D26. How the results are measured
+
+- **Markout** of a fill at horizon h: (mid at t + h) - our price for a buy,
+  the reverse for a sell, weighted by contracts. "Mid at t + h" is the mid
+  of the last book record at or before t + h. If that book was untrusted
+  or one-sided, the markout is unknown and left out (counted, not zeroed).
+  The settlement markout uses the payout, 0 or 100c.
+- **Fill rate** is per order placed, as contracts filled / placed. It is
+  grouped by strike and by distance behind fair at placement (fair - bid,
+  ask - fair, from the quote record just before). A replacement counts as
+  a new order. This measures which prices trade, not time at the front.
+- **Brier score**: every 5 minutes, on every settled rung with both a
+  fair value and a trusted mid: (p - outcome)^2 for our p_above and for
+  mid / 100c. Samples within a day are highly correlated, since one
+  settlement value decides every rung. A day is one observation, and the
+  report says so.
+- **Drawdown**: equity = cash - fees + positions marked to the last
+  trusted mid (or the payout once settled), after every fill, book change
+  and settlement. Max drawdown is the largest fall from a running peak.
+- **Unsettled positions** at the end are marked to the last trusted mid.
+  With no mid they are marked at the worst case, as `core/inventory` does,
+  and the report labels which was used.

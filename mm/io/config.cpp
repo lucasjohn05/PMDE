@@ -104,16 +104,24 @@ Config load_config(std::istream& in) {
     if (auto f = j.find("fill_sim"); f != j.end()) {
         only_keys(*f, "fill_sim", {"latency_ms", "queue"});
         read_int(*f, "latency_ms", c.fill_sim.latency_ms, 0, 60000);
-        const std::string q = f->value("queue", "front_of_queue");
-        if (q == "front_of_queue") {
-            c.fill_sim.queue = QueueModel::kFrontOfQueue;
-        } else if (q == "through_only") {
-            c.fill_sim.queue = QueueModel::kThroughOnly;
-        } else {
-            throw std::invalid_argument("fill_sim.queue: front_of_queue or through_only");
-        }
+        c.fill_sim.queue = parse_queue_model(f->value("queue", "front_of_queue"));
     }
     return c;
+}
+
+QueueModel parse_queue_model(const std::string& name) {
+    if (name == "front_of_queue") {
+        return QueueModel::kFrontOfQueue;
+    }
+    if (name == "through_only") {
+        return QueueModel::kThroughOnly;
+    }
+    throw std::invalid_argument("queue model \"" + name +
+                                "\": must be front_of_queue or through_only");
+}
+
+const char* to_string(QueueModel q) {
+    return q == QueueModel::kFrontOfQueue ? "front_of_queue" : "through_only";
 }
 
 ModelParams load_params(std::istream& in) {

@@ -34,6 +34,12 @@ TEST(Config, OverridesAndRejectsUnknownKeys) {
     EXPECT_THROW(load_config(range), std::invalid_argument);
 }
 
+TEST(Config, QueueModelNames) {
+    EXPECT_EQ(parse_queue_model("through_only"), QueueModel::kThroughOnly);
+    EXPECT_STREQ(to_string(parse_queue_model("front_of_queue")), "front_of_queue");
+    EXPECT_THROW(parse_queue_model("back_of_queue"), std::invalid_argument);
+}
+
 TEST(Params, LoadsAndValidates) {
     std::istringstream in(
         R"({"event":"KXAAAGASD-26DEC05","as_of":"2026-12-04T12:30:00Z","mean":3.4812,"sigma":0.0031,"df":5,"mean_se":0.0012})");
