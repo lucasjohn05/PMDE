@@ -65,3 +65,78 @@ changes, for data that REST already keeps.
 **What.** P&L charges makers 0.0175 x C x P x (1-P), rounded up to the
 cent per order (open-questions Q2, Q3).
 **Why.** Either error should make results look worse, not better.
+
+## D8. Units: four integer types, named for what they hold
+
+**What.** `Price` (int32 bps), `SizeCenti` (int64 hundredths of a contract:
+the market's sizes, which Kalshi reports with two decimals), `Contracts`
+(int32 whole contracts: ours), `Money` (int64 ten-thousandths of a dollar,
+so Price x Contracts is Money with no conversion), `StrikeE4` (int32 strike
+in ten-thousandths of a dollar). Decimal strings from Kalshi ("0.4100",
+"1013.00", "3.485") are parsed exactly by `core/strike.h`: no `stod`.
+**Why.** Kalshi's sizes became fractional (`count_fp`), and the rule says
+our quantities are whole contracts. Two types keep "theirs" and "ours"
+apart. A strike as a float would make `3.485` a value that never compares
+equal to itself after arithmetic.
+**Rejected.** `double` anywhere outside the model. One `Size` type for both.
+
+## D9. The book keeps Kalshi's two bid books as published
+
+**What.** `OrderBook` stores YES bids and NO bids in `std::map`s, as Kalshi
+sends them, and converts NO bids to YES asks (10000 - p) only when asked.
+Snapshot -> trusted. A stale event, or a delta that cannot apply (size
+below zero, price out of range), -> untrusted, and later deltas are
+ignored until the next snapshot.
+**Why.** A delta names a side and a price on that side; converting at the
+door would mean converting twice and invites an off-by-complement bug. A
+book that has missed a delta must never be read (CLAUDE.md).
+**Rejected.** A flat array of 101 levels: faster, but it hardcodes the
+1-cent grid, and a 17-rung ladder updating a few times a second does not
+need it.
+
+## D10. P(V > K) shifts the strike by half a grid step
+
+**What.** `P(V > K) = 1 - F(K + 0.00005)`, not `1 - F(K)`.
+**Why.** V is AAA's value rounded to $0.0001, and a value exactly on a
+strike settles No. With strikes $0.005 apart, landing on one is not rare.
+The shift gives that mass to No, as the rule does.
+**Rejected.** Ignoring the grid. With a small sigma it misprices the rung
+nearest the mean by up to the probability of a tie.
+
+## D11. Monotone by construction: one CDF, then a running minimum
+
+**What.** Every strike's probability comes from the same distribution,
+evaluated at ascending strikes. A running minimum then guards against
+the CDF's last-bit noise, and the rounding to bps is monotone too.
+**Why.** "Quotes never contradict each other" starts with fair values
+that cannot. A test checks this on 200 random distributions and 241
+strikes each.
+**Rejected.** Fitting each strike separately and repairing afterwards.
+That is where the gas model's grid of logistic fits needs a `monotone()`
+pass.
+
+## D12. Student-t CDF written here, via the incomplete beta
+
+**What.** `student_t_cdf` uses the regularized incomplete beta function
+(Lentz continued fraction, Numerical Recipes 6.4), about 60 lines. It is
+tested against the closed forms at df = 1 and 2, a table value, and the
+normal limit.
+**Why.** No math library is allowed beyond the four dependencies, and the
+standard library has `erfc` and `lgamma` but no t distribution.
+**Rejected.** Approximating the t by a normal with a fatter sigma: fat
+tails are the point of the t.
+
+## D13. Consistency: every pair of rungs, walked through depth, with fees
+
+**What.** `find_violations` checks every pair (i < j), not just neighbours,
+for a bid on the harder rung above the ask on the easier one. It reports
+the edge, the size at the best prices, and the size, gross and net of
+taker fees from walking both books while the cross lasts.
+**Why.** For digital "above" rungs, any non-increasing sequence of
+probabilities is a valid distribution. So this breach is the *only* static
+arbitrage, and a breach between rungs 1 and 3 can exist while 1-2 and 2-3
+are fine (when rung 2's book is empty or stale). A cross is only worth
+reporting with its size and its cost after fees.
+**Rejected.** Neighbours only: misses exactly the case above. Checking
+butterfly or convexity conditions: those are no-arbitrage conditions for
+call prices, not for digitals.
