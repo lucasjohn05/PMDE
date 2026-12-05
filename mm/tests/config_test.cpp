@@ -32,7 +32,7 @@ TEST(Config, TheCheckedInConfigLoadsWithTheSmallProfile) {
     EXPECT_EQ(c.strategy.risk.daily_loss_cap, 25 * 10000);
     EXPECT_EQ(limits_json(c)["profile"], "full");
     EXPECT_EQ(c.strategy.fair_mode, FairMode::kMidAnchored);
-    EXPECT_DOUBLE_EQ(c.strategy.mid_weight, 0.2);
+    EXPECT_DOUBLE_EQ(c.strategy.mid_weight, 0.0) << "decisions D46";
     EXPECT_THROW(c.use_limits("huge"), std::invalid_argument);
 }
 
@@ -142,7 +142,7 @@ TEST(Config, FairMode) {
     std::istringstream none("{}");
     const Config d = load_config(none);
     EXPECT_EQ(d.strategy.fair_mode, FairMode::kMidAnchored) << "the default";
-    EXPECT_DOUBLE_EQ(d.strategy.mid_weight, 0.2);
+    EXPECT_DOUBLE_EQ(d.strategy.mid_weight, 0.0) << "decisions D46";
     std::istringstream model(R"({"fair":{"mode":"model"}})");
     EXPECT_EQ(load_config(model).strategy.fair_mode, FairMode::kModel);
     std::istringstream w(R"({"fair":{"mode":"mid_anchored","mid_weight":0.35}})");

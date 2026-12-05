@@ -65,7 +65,7 @@ forecasts "change > c".
 
 By default the engine does not quote the model's probability itself. It
 quotes the market's mid moved toward it: fair = mid + w x (model - mid),
-w = 0.2, the mid being the rung's book without our own orders (decisions
+w = 0 by default (decisions D46), the mid being the rung's book without our own orders (decisions
 D45). `"fair": {"mode": "model"}` quotes the model alone. Rules 1 and 2
 above decide which rungs can be quoted in either mode; a mid-anchored
 rung also needs someone else's order on both sides of its book.

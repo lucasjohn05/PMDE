@@ -115,6 +115,30 @@ not), asym - old is -0.0013 [-0.0042, +0.0010].
   0.1005 above and the rebuilt one 0.0986. Both sets here are rebuilt the
   same way, so the comparison between them is fair.
 
+## Best weight w for the mid-anchored fair (by hand, 2026-12-05)
+
+ladder-mm quotes mid + w x (model - mid) (decisions D45). The tables
+under "Best weight" below give the w with the lowest Brier score on these
+rungs, and its 95% interval from resampling whole days.
+
+| rungs | days | best w [95%] |
+|---|---:|---|
+| live, all | 18 | +0.25 [-0.08, +0.64] |
+| live, fitted range (what ladder-mm quotes) | 18 | +0.29 [-0.18, +0.91] |
+| walk-forward history, all | 217 | +0.74 [+0.61, +0.86] |
+| walk-forward history, fitted range | 212 | +0.77 [+0.64, +0.91] |
+
+**Both live intervals include 0, so the default w is now 0** (decisions
+D46): ladder-mm quotes the market's mid. The model still decides which
+rungs are quoted (fitted range, the 15c gap guard) and is logged with
+every quote. The live days are the only true out-of-sample test: the
+model's features were chosen on walk-forward scores over the history's
+period, which is why the history's w (about 0.75, clear of 0) is the
+weaker evidence. On the live rungs the best w would have cut the Brier
+score from 0.0809 (the mid) to 0.0784, and w = 0.2 to 0.0785, but on 18
+days that is inside the noise. Rerun when the trial reaches 30 days
+(the weekly report does, from 2026-12-07).
+
 ## Reproduce
 
 ```
@@ -169,6 +193,18 @@ By strike, all rungs:
 | +2c to +3c | 8 | 0.0000 | 0.0003 | -0.0003 |
 | +3c to +6c | 7 | 0.0000 | 0.0002 | -0.0002 |
 
+Best weight: the w that minimises the Brier score of mid + w x (model - mid),
+ladder-mm's mid-anchored fair (decisions D45), with its 95% interval
+(bootstrap over days). 0 is the mid alone, 1 the model alone.
+
+| segment | days | rungs | best w [95%] | Brier: w = 0 (mid) | w = 0.2 | best w | w = 1 (model) |
+|---|---:|---:|---|---:|---:|---:|---:|
+| all rungs | 18 | 151 | +0.25 [-0.08, +0.64] | 0.0809 | 0.0785 | 0.0784 | 0.1005 |
+| fitted range (what ladder-mm would quote) | 18 | 102 | +0.29 [-0.18, +0.91] | 0.1000 | 0.0975 | 0.0973 | 0.1144 |
+| near the money (mid 10-90c) | 17 | 27 | +0.37 [-0.27, +1.01] | 0.1689 | 0.1597 | 0.1572 | 0.1905 |
+| fitted and near the money | 11 | 15 | +0.45 [-0.82, +1.79] | 0.1732 | 0.1676 | 0.1650 | 0.1772 |
+| quote from PMDE's capture only (real book, with sizes) | 15 | 74 | +0.30 [-0.20, +0.94] | 0.0766 | 0.0732 | 0.0727 | 0.0935 |
+
 Not scored:
 
 - 2026-11-14: prediction written after the open, not used
@@ -220,3 +256,14 @@ By strike, all rungs:
 | +2c to +3c | 279 | 0.0489 | 0.0827 | -0.0338 |
 | +3c to +6c | 340 | 0.0683 | 0.0883 | -0.0201 |
 | +6c and up | 38 | 0.1804 | 0.1790 | +0.0015 |
+
+Best weight: the w that minimises the Brier score of mid + w x (model - mid),
+ladder-mm's mid-anchored fair (decisions D45), with its 95% interval
+(bootstrap over days). 0 is the mid alone, 1 the model alone.
+
+| segment | days | rungs | best w [95%] | Brier: w = 0 (mid) | w = 0.2 | best w | w = 1 (model) |
+|---|---:|---:|---|---:|---:|---:|---:|
+| all rungs | 217 | 2844 | +0.74 [+0.61, +0.86] | 0.0835 | 0.0749 | 0.0651 | 0.0675 |
+| fitted range (what ladder-mm would quote) | 212 | 2219 | +0.77 [+0.64, +0.91] | 0.0988 | 0.0883 | 0.0754 | 0.0774 |
+| near the money (mid 10-90c) | 208 | 973 | +0.76 [+0.63, +0.89] | 0.1768 | 0.1568 | 0.1330 | 0.1372 |
+| fitted and near the money | 202 | 870 | +0.81 [+0.67, +0.94] | 0.1852 | 0.1641 | 0.1364 | 0.1391 |

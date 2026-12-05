@@ -183,7 +183,7 @@ around the first live orders and fills.
 
 The mid-anchored fair (decisions D45) anchors to the market's mid, which
 must not include our own quotes: otherwise the fair drifts to whatever we
-quote, and at w = 0.2 back to the model's own probability within a few
+quote, and at any w > 0 back to the model's own probability within a few
 requotes. Whether the `orderbook_delta` channel's levels include the
 subscriber's own resting orders is not stated in what was read.
 **Assumption.** They do: the book is every resting order. In a live run

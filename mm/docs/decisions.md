@@ -659,3 +659,22 @@ width by w: the calibration error is the model's, not the anchored
 fair's, and is a floor of 1c almost everywhere anyway.
 **26DEC02** (docs/findings-26dec02-fair-modes.md): one fill in each mode
 in the first minute, on the same rung; too little to choose w.
+
+## D46. Default w = 0: quote the mid until the model earns a weight
+
+**What.** `fair.mid_weight` defaults to 0 (config and `StrategyConfig`):
+the mid-anchored fair is the market's mid. The model still decides which
+rungs are quoted (the fitted range, the D39/Q14 gap guard), and each
+quote record still logs `model_fair` next to `market_mid`, so a later w
+can be scored on the quotes as they happened.
+**Why.** The edge check now finds the w that minimises the Brier score
+of mid + w x (model - mid), with a bootstrap over days
+(analysis/edge_check.py `best_weight`). On the 18 live days it is +0.25
+[-0.08, +0.64] on all rungs and +0.29 [-0.18, +0.91] on the fitted range.
+The rule set before looking: if the interval includes 0, the default is 0.
+**Rejected.** Keeping 0.2: its live Brier (0.0785) is no better than the
+mid's (0.0809) by more than the noise. Using the walk-forward history's w
+(about 0.75, interval clear of 0): the model's features were chosen on
+that period, so it overstates the model, and the live days already
+disagree with it.
+**Revisit** at 30 live days: the weekly report reruns the edge check.

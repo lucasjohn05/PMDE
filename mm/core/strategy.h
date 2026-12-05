@@ -44,7 +44,7 @@ struct StrategyConfig {
     // above always compares the model's own fair with the market, so it
     // skips the same rungs in either mode.
     FairMode fair_mode = FairMode::kMidAnchored;
-    double mid_weight = 0.2;
+    double mid_weight = 0.0;
     // Whether the books carry our own resting orders, which the anchor mid
     // must not include. Live: yes, as far as we know (open-questions Q16).
     // A replay: no, its orders are simulated.

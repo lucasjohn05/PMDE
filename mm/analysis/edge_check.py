@@ -263,6 +263,46 @@ def compare(rows, n=BOOTSTRAP, seed=SEED):
     }
 
 
+def best_weight(rows, n=BOOTSTRAP, seed=SEED):
+    """The w minimising the Brier score of mid + w x (model - mid), the
+    mid-anchored fair (mm decisions D45), and its 95% interval from a
+    bootstrap over days.
+
+    The Brier score is quadratic in w, so the best w is a ratio of sums:
+    w = sum((y - mid)(model - mid)) / sum((model - mid)^2). It is not
+    clipped to [0, 1]: below 0 means leaning away from the model helped,
+    above 1 that the model should have been followed past itself."""
+    by_day = {}
+    for r in rows:
+        e, d = r["y"] - r["p_mkt"], r["p_model"] - r["p_mkt"]
+        s = by_day.setdefault(r["day"], [0.0, 0.0])
+        s[0] += e * d
+        s[1] += d * d
+    days = list(by_day.values())
+
+    def solve(ed, dd):
+        return ed / dd if dd > 0 else 0.0
+
+    w = solve(sum(s[0] for s in days), sum(s[1] for s in days))
+    rng = random.Random(seed)
+    stats = []
+    for _ in range(n):
+        ed = dd = 0.0
+        for _ in days:
+            s = days[rng.randrange(len(days))]
+            ed += s[0]
+            dd += s[1]
+        stats.append(solve(ed, dd))
+    stats.sort()
+
+    def at(x):
+        return sum((r["p_mkt"] + x * (r["p_model"] - r["p_mkt"]) - r["y"]) ** 2 for r in rows) / len(rows)
+
+    return {"rungs": len(rows), "days": len(days), "w": w,
+            "lo": stats[int(0.025 * n)], "hi": stats[int(0.975 * n) - 1],
+            "brier": {x: at(x) for x in (0.0, 0.2, 1.0)}, "brier_best": at(w)}
+
+
 def verdict(s):
     if s["hi"] < 0:
         return "the model beat the market (interval below zero)"
@@ -327,6 +367,20 @@ def segment_table(rows, segments=SEGMENTS):
     return out
 
 
+def weight_table(rows, segments=SEGMENTS):
+    out = ["| segment | days | rungs | best w [95%] | Brier: w = 0 (mid) | w = 0.2 | best w | w = 1 (model) |",
+           "|---|---:|---:|---|---:|---:|---:|---:|"]
+    for name, keep in segments:
+        sub = [r for r in rows if keep(r)]
+        if not sub:
+            continue
+        s = best_weight(sub)
+        b = s["brier"]
+        out.append(f"| {name} | {s['days']} | {s['rungs']} | {s['w']:+.2f} [{s['lo']:+.2f}, {s['hi']:+.2f}] | "
+                   f"{b[0.0]:.4f} | {b[0.2]:.4f} | {s['brier_best']:.4f} | {b[1.0]:.4f} |")
+    return out
+
+
 def strike_table(rows):
     out = ["| strike - yesterday's price | rungs | model | market mid | model - market |",
            "|---|---:|---:|---:|---:|"]
@@ -336,6 +390,14 @@ def strike_table(rows):
             m, k = brier(sub, "p_model"), brier(sub, "p_mkt")
             out.append(f"| {c_label(lo, hi)} | {len(sub)} | {m:.4f} | {k:.4f} | {fmt(m - k)} |")
     return out
+
+
+WEIGHT_INTRO = [
+    "Best weight: the w that minimises the Brier score of mid + w x (model - mid),",
+    "ladder-mm's mid-anchored fair (decisions D45), with its 95% interval",
+    "(bootstrap over days). 0 is the mid alone, 1 the model alone.",
+    "",
+]
 
 
 def report(live, live_notes, mono, history=None, hist_range=None):
@@ -372,6 +434,7 @@ def report(live, live_notes, mono, history=None, hist_range=None):
     ]
     if live:
         lines += segment_table(live, SEGMENTS + [CAPTURE_ONLY]) + ["", "By strike, all rungs:", ""] + strike_table(live) + [""]
+        lines += WEIGHT_INTRO + weight_table(live, SEGMENTS + [CAPTURE_ONLY]) + [""]
     lines += ["Not scored:", ""] + [f"- {n}" for n in live_notes or ["nothing"]] + [""]
     lines += [
         "## Monotonicity of the raw probabilities",
@@ -393,6 +456,7 @@ def report(live, live_notes, mono, history=None, hist_range=None):
             "that includes these days, so this is weaker evidence than the live rows.",
             "",
         ] + segment_table(history) + ["", "By strike, all rungs:", ""] + strike_table(history) + [""]
+        lines += WEIGHT_INTRO + weight_table(history) + [""]
     return "\n".join(lines)
 
 

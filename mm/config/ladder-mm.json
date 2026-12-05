@@ -2,9 +2,9 @@
   "comment": "ladder-mm config. Prices and spreads in bps (100 = 1c); sizes in contracts. Unknown keys are errors. Fees are not here: they come from Kalshi's series API.",
   "series": "KXAAAGASD",
   "fair": {
-    "comment": "fair = market mid + mid_weight x (model - mid), mid without our own orders; mode \"model\" quotes the model alone (docs/decisions.md D45)",
+    "comment": "fair = market mid + mid_weight x (model - mid), mid without our own orders; mode \"model\" quotes the model alone (docs/decisions.md D45). mid_weight 0: the best w on the live edge-check days has an interval including 0 (D46)",
     "mode": "mid_anchored",
-    "mid_weight": 0.2
+    "mid_weight": 0.0
   },
   "quoter": {
     "min_half_spread": 100,

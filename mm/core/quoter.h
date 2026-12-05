@@ -85,7 +85,9 @@ MarketGap market_gap(const OrderBook& book, Price fair);
 //     fair = mid + w x (model - mid)
 // so w = 0 quotes the market's mid and w = 1 the model. The edge check
 // (docs/edge-check.md) found the market's opening mid as good as or better
-// than the model, so by default the market leads: w = 0.2.
+// than the model, and the best w on its live days has an interval that
+// includes 0, so by default w = 0: quote the mid, and use the model only
+// for which rungs to quote (decisions D46).
 enum class FairMode { kModel, kMidAnchored };
 const char* to_string(FairMode m);
 std::optional<FairMode> fair_mode_from(std::string_view s);

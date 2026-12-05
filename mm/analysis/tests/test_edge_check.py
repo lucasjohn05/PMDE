@@ -50,6 +50,20 @@ class ScoresTest(unittest.TestCase):
         self.assertLess(s["hi"], 0.0 + 1e-12)
         self.assertEqual(e.compare(self.rows(), n=200), s, "seeded: the same every run")
 
+    def test_best_weight(self):
+        # day A: the outcome is a third of the way from the mid to the model
+        # on both rungs, so w = 1/3; day B adds a rung where model = mid
+        rows = [{"day": "A", "p_model": 0.8, "p_mkt": 0.5, "y": 0.6},
+                {"day": "A", "p_model": 0.2, "p_mkt": 0.5, "y": 0.4},
+                {"day": "B", "p_model": 0.5, "p_mkt": 0.5, "y": 1.0}]
+        s = e.best_weight(rows, n=200)
+        self.assertAlmostEqual(s["w"], 1 / 3)
+        self.assertLessEqual(s["lo"], s["w"])
+        self.assertLessEqual(s["w"], s["hi"])
+        self.assertLess(s["brier_best"], min(s["brier"].values()))
+        self.assertAlmostEqual(s["brier"][0.0], e.brier(rows, "p_mkt"))
+        self.assertAlmostEqual(s["brier"][1.0], e.brier(rows, "p_model"))
+
     def test_verdict_says_when_the_market_is_as_good(self):
         self.assertIn("no difference", e.verdict({"lo": -0.01, "hi": 0.02}))
         self.assertIn("market beat", e.verdict({"lo": 0.001, "hi": 0.02}))
