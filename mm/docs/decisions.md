@@ -617,3 +617,19 @@ before: 0 fills, the same seven strikes skipped by the gap guard.
 **Rejected.** Measuring the baseline's own calibration error: the baseline
 exists to make replays run, not to be quoted on.
 
+
+## D44. Compressed PMDE files: Python reads them, mm_replay takes stdin
+
+**What.** Since 2026-12-05 PMDE gzips its daily segments in place once
+their day ended more than a day ago (`x.jsonl` → `x.jsonl.gz`). The edge
+check reads a capture day from either name. `mm_replay --session -`
+reads the session from stdin, and a `.gz` path is refused with the
+command to use instead: `zcat x.jsonl.gz | mm_replay --session - ...`.
+**Why.** The droplet's disk filled with uncompressed segments and every
+recorder stopped for 2.5 days. PMDE's session recordings (what mm_replay
+reads) are per-event files and are never compressed, so the pipe is only
+for a copy someone compressed by hand.
+**Rejected.** Linking zlib to read gzip directly: it is not one of the
+four approved dependencies (it is only there indirectly, through
+libcurl). Ask before adding it if replays of compressed files become
+routine.

@@ -870,6 +870,88 @@ groups:
                 - alertname
                 - series
             repeat_interval: 30d
+        - uid: pmde-disk-80
+          title: Disk 80% full (pmde data, gas state)
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-prom
+              model:
+                expr: 'max by (dir) (label_replace(1 - data_dir_free_bytes{job="pmde"} / data_dir_size_bytes{job="pmde"}, "dir", "pmde data volume", "", "") or label_replace(1 - gas_paper_state_disk_free_bytes{job="integrations/node_exporter"} / gas_paper_state_disk_size_bytes{job="integrations/node_exporter"}, "dir", "gas paper trader state", "", ""))'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0.8
+                        type: gt
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 5m
+          annotations:
+            description: 'The disk holding the {{ $labels.dir }} is {{ humanizePercentage $values.A.Value }} full. When it is full, pmde and the open scanner stop recording and the paper trader cannot write. pmde compresses daily segments older than a day on its own (docs/reference.md, "Disk"): check its log for "storage: compact" and see what else is growing (du -sh /var/lib/docker/volumes/* /var/log /opt/gas/state).'
+            summary: '{{ $labels.dir }}: disk over 80% full'
+          labels:
+            service: pmde
+            severity: warning
+          isPaused: false
+          notification_settings:
+            receiver: pmde-email
+        - uid: pmde-disk-90
+          title: Disk 90% full (pmde data, gas state)
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-prom
+              model:
+                expr: 'max by (dir) (label_replace(1 - data_dir_free_bytes{job="pmde"} / data_dir_size_bytes{job="pmde"}, "dir", "pmde data volume", "", "") or label_replace(1 - gas_paper_state_disk_free_bytes{job="integrations/node_exporter"} / gas_paper_state_disk_size_bytes{job="integrations/node_exporter"}, "dir", "gas paper trader state", "", ""))'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0.9
+                        type: gt
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 5m
+          annotations:
+            description: 'The disk holding the {{ $labels.dir }} is {{ humanizePercentage $values.A.Value }} full. When it is full, pmde and the open scanner stop recording and the paper trader cannot write. pmde compresses daily segments older than a day on its own (docs/reference.md, "Disk"): check its log for "storage: compact" and see what else is growing (du -sh /var/lib/docker/volumes/* /var/log /opt/gas/state).'
+            summary: '{{ $labels.dir }}: disk over 90% full'
+          labels:
+            service: pmde
+            severity: critical
+          isPaused: false
+          notification_settings:
+            receiver: pmde-email
 contactPoints:
     - orgId: 1
       name: pmde-email

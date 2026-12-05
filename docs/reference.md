@@ -245,6 +245,8 @@ divergence gauges are labeled `pair`, with the same name. `storage_blocked_secon
 | `divergence_mid_bps{pair}` | gauge | Kalshi mid minus Polymarket mid. Absent while either book is untrusted. |
 | `divergence_gap_bps{pair}` | gauge | Executable gap (see Divergence). Absent while either book is untrusted. |
 | `storage_blocked_seconds_total` | counter | Time book goroutines spent blocked handing Ticks to the storage writer. Rising means a slow disk is holding up the books. |
+| `data_dir_size_bytes`, `data_dir_free_bytes` | gauge | Size of, and space left on, the filesystem holding `-data-dir` (see Disk). |
+| `segments_compressed_total`, `segments_compressed_saved_bytes_total`, `segments_compress_skipped_total`, `segments_retention_deleted_total` | counter | What the compaction of old segments did (see Disk). |
 
 **Reconnects and resyncs count different things.** A resync is the loss
 of a book; a reconnect is a dial. One seq gap is one resync and at least
@@ -840,9 +842,88 @@ it: `sudo` doesn't pass your environment through.)
 - A crash or power loss loses about the last second of records and the
   windows still open, the same as on any host (see Durability).
 
-Container logs are capped at 5 × 20 MB. Ticks aren't: there's no
-retention yet, but at a few MB a day that's years of disk on the
-smallest droplet.
+Container logs are capped at 5 × 20 MB.
+
+### Disk
+
+On 2026-12-05 the droplet's 24 GB disk was full: the open scanner's
+hourly temperature captures had grown to 300-400 MB a day per series,
+uncompressed. Every recorder stopped from 12-03 to 12-05 14:34Z, and a
+paper trader ledger line was cut in half. What keeps it from happening
+again:
+
+**Compression.** `pmde` gzips every daily segment under its data
+directory in place (`x.jsonl` → `x.jsonl.gz`) once the segment's UTC day
+ended more than a day ago, so today's and yesterday's stay plain. A
+daily segment is a file named `<YYYY-MM-DD>.jsonl` or
+`<YYYY-MM-DD>.<kind>.jsonl`: tick and bar segments, the open scanner's
+`opens/events/<series>/<day>.jsonl` and `opens/series/<day>.jsonl`.
+Append-only logs (`runs.jsonl`, `opens/captures.jsonl`, `backfill.jsonl`)
+and per-event session recordings are never touched. It runs 2 minutes
+after start, then hourly, on files unmodified for an hour, and only if
+the volume has a third of the file's size plus 200 MB free. Each file is
+compressed to a temporary file, read back and compared (length and
+SHA-256) with the original, renamed into place, and only then is the
+original removed (`internal/storage/compact.go`). Text compresses about
+8:1. `-compress=false` turns it off.
+
+**Readers** ask for the `.jsonl` name and get the `.jsonl.gz` if that is
+what's there (the plain file wins while both exist): pmde-analyze,
+pmde-opens (backfill, weekly, badmakers), the gas paper trader, and
+ladder-mm's replay reader and edge check. Reading by hand:
+`zcat x.jsonl.gz | head`.
+
+**Retention.** `-retain-days N` deletes compressed daily segments more
+than N days old. The default, 0, keeps everything. Uncompressed segments
+are never deleted.
+
+**Warning and metrics.** Every minute pmde sets `data_dir_size_bytes`
+and `data_dir_free_bytes` (the volume holding `-data-dir`), and logs
+`storage: WARNING: the data volume is N% full` once it is past
+`-disk-warn` (default 0.80), then hourly while it stays there. The gas
+paper trader does the same for its state dir: `gas_paper_state_disk_size_bytes`,
+`gas_paper_state_disk_free_bytes` and `gas_paper_state_bytes` in
+`gas_paper.prom`, and a warning in `/var/log/gas-paper.log`.
+
+**Alerts.** `Disk 80% full (pmde data, gas state)` (warning) and
+`Disk 90% full (pmde data, gas state)` (critical), both on 5 minutes
+above the threshold, to `pmde-email`. One query covers both directories,
+labelled by `dir`:
+
+```
+max by (dir) (label_replace(1 - data_dir_free_bytes{job="pmde"} / data_dir_size_bytes{job="pmde"}, "dir", "pmde data volume", "", "") or label_replace(1 - gas_paper_state_disk_free_bytes{job="integrations/node_exporter"} / gas_paper_state_disk_size_bytes{job="integrations/node_exporter"}, "dir", "gas paper trader state", "", ""))
+```
+
+The rules are in `deploy/monitoring/disk-rules.json` (and in
+`alerts.yaml`). With a Grafana token,
+`python deploy/monitoring/push_disk_rules.py` creates them. Without one,
+paste each in the Grafana UI:
+
+1. Alerting → Alert rules → **New alert rule**.
+2. Name: `Disk 80% full (pmde data, gas state)`.
+3. Query A: data source `grafanacloud-prom`, switch the editor to
+   **Code**, paste the query above. Under Options, set the type to
+   **Instant**.
+4. Expressions: delete the default Reduce. Keep one **Threshold**
+   (refId C) with input `A`, **Is above** `0.8`, and set it as the alert
+   condition.
+5. Folder `PMDE`, evaluation group `pmde` (1m). Pending period `5m`.
+6. Labels: `service` = `pmde`, `severity` = `warning`.
+7. Notifications: contact point `pmde-email`.
+8. Summary: `{{ $labels.dir }}: disk over 80% full`. Description: copy
+   it from `disk-rules.json`.
+9. Configure no data and error handling: Alert state if no data **OK**,
+   if execution error **Error**. Save.
+10. Repeat for `Disk 90% full (pmde data, gas state)`: `0.9`,
+    `severity` = `critical`, summary `... over 90% full`.
+
+The older `pmde droplet disk low` rule (under 15% free on `/`, from the
+node exporter) is still there.
+
+**Write errors.** A segment whose write fails (a full disk) is closed
+and reopened by the next record; the records that were buffered are
+lost, and pmde logs how many when the file works again. Before
+2026-12-05 a failed segment stayed failed until the day changed.
 
 ## Monitoring
 
@@ -885,6 +966,7 @@ The Alloy UI is on `127.0.0.1:12345` only. Reach it over SSH:
 `ssh -L 12345:localhost:12345 root@<droplet>`.
 
 **Dashboard.** `deploy/monitoring/dashboard.json` is the PMDE dashboard
+deploy/monitoring/disk-rules.json   the 80%/90% disk alert rules (see Disk); push_disk_rules.py creates them in Grafana
 (uid `pmde`). It's in Grafana's standard export format: Dashboards →
 New → Import asks for the Prometheus data source pmde's metrics go to
 (the `DS_PROMETHEUS` input), so it imports into any stack. Every panel
@@ -909,6 +991,8 @@ so the stack's notification policy tree isn't involved.
 | pmde storage blocked | storage blocking more than 1% of the time (5m rate) | 5m |
 | pmde reconnect rate | more than 10 reconnects in the last hour on a market | 15m |
 | pmde droplet disk low | under 15% free on / | 15m |
+| Disk 80% full (pmde data, gas state) | `data_dir_*{job="pmde"}` or `gas_paper_state_disk_*`: over 80% used (see Disk); warning | 5m |
+| Disk 90% full (pmde data, gas state) | the same, over 90% used; critical | 5m |
 | Kalshi bad-maker candidate | `opens_bad_maker_alert_until_timestamp_seconds{job="pmde-scan"} - time() > 0`: the daily `pmde-opens badmakers` run notified a candidate (docs/open-scanner.md). Fires until a day before the series may be notified again, then resolves silently; goes to the `pmde-bad-maker-email` contact point (no resolved emails), with every condition's number in the body, and as context (not conditions) the window and life notional per day, the quoter count and largest quoter's share, and the screening band's verdict | 0s |
 | Gas paper trading: 30-day verdict | `max(gas_paper_verdict_until_timestamp_seconds{job="integrations/node_exporter"}) - time() > 0`: the gas paper trader in `./gas` (its own repo, not PMDE) reached its 30-day verdict; it writes the metrics to `/var/lib/gas-metrics/gas_paper.prom`, which Alloy's node exporter reads (`textfile` directory). One email to `pmde-bad-maker-email` with each ledger's result; resolves silently 36h later | 0s |
 | New Kalshi series quoted | the open scanner's `opens_new_series_quoted{job="pmde-scan"}` exists: a new series got its first qualifying quote (docs/open-scanner.md). Grouped by series, repeats every 30 days at most, keeps firing 15m across scrape gaps, so one email per series | 0s |

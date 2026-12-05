@@ -36,6 +36,16 @@ add_test(NAME mm_replay.finds_a_violation
                  --series ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_series.json)
 set_tests_properties(mm_replay.finds_a_violation PROPERTIES
     PASS_REGULAR_EXPRESSION "violations: 1 episodes, 1 with at least 1 contract.*G-3.480 +G-3.485 .* 3c .*\\(3.0s\\)")
+# The same from stdin (--session -), the way a compressed file is read:
+# zcat x.jsonl.gz | mm_replay --session - ...
+add_test(NAME mm_replay.session_from_stdin
+         COMMAND sh -c "$<TARGET_FILE:mm_replay> --session - --series '${CMAKE_CURRENT_SOURCE_DIR}/data/replay_series.json' < '${CMAKE_CURRENT_SOURCE_DIR}/data/violation_session.jsonl'")
+set_tests_properties(mm_replay.session_from_stdin PROPERTIES
+    PASS_REGULAR_EXPRESSION "violations: 1 episodes, 1 with at least 1 contract.*G-3.480 +G-3.485 .* 3c .*\\(3.0s\\)")
+add_test(NAME mm_replay.gz_session_says_how
+         COMMAND mm_replay --session x.jsonl.gz --series ${CMAKE_CURRENT_SOURCE_DIR}/data/replay_series.json)
+set_tests_properties(mm_replay.gz_session_says_how PROPERTIES
+    PASS_REGULAR_EXPRESSION "is compressed: run zcat 'x.jsonl.gz' \\| mm_replay --session -")
 add_test(NAME mm_replay.rejects_unknown_options COMMAND mm_replay --nope 1)
 set_tests_properties(mm_replay.rejects_unknown_options PROPERTIES WILL_FAIL TRUE)
 

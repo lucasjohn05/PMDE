@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -39,6 +40,11 @@ func main() {
 	configPath := flag.String("config", "pairs.yaml", "venue pair config (YAML)")
 	metricsAddr := flag.String("metrics-addr", ":9100", "address to serve Prometheus /metrics on")
 	dataDir := flag.String("data-dir", "data", "directory to store ticks and rollups in")
+	// The data volume (docs/reference.md, "Disk"). The open scanner writes
+	// to the same volume; this process looks after all of it.
+	compress := flag.Bool("compress", true, "gzip daily segments under -data-dir in place once their day ended more than a day ago (readers read either)")
+	retainDays := flag.Int("retain-days", 0, "delete compressed daily segments older than this many days; 0 keeps everything")
+	diskWarn := flag.Float64("disk-warn", 0.80, "log a warning when this share of the data volume is used")
 	flag.Parse()
 
 	config, err := os.ReadFile(*configPath)
@@ -92,6 +98,18 @@ func main() {
 	}
 	log.Printf("run %s: commit %s, config sha256 %s", runs.ID(), start.Commit, start.ConfigSHA256[:12])
 	go runs.Heartbeat(ctx)
+
+	maint := &storage.Maintenance{
+		Dir:      *dataDir,
+		Compress: *compress,
+		Compact:  storage.CompactConfig{RetainDays: *retainDays, MinFree: 200 << 20},
+		WarnUsed: *diskWarn,
+		Metrics:  metrics.NewDisk(reg),
+		Logf:     log.Printf,
+	}
+	log.Printf("storage: compress old segments %v, retain %s, warn at %.0f%% used",
+		*compress, retainText(*retainDays), 100**diskWarn)
+	go maint.Run(ctx)
 
 	// The fan-out: every client's book goroutine sends each Tick to the
 	// divergence tracker and to the storage writer. Both sends block when
@@ -218,4 +236,11 @@ func short(assetID string) string {
 		return assetID
 	}
 	return assetID[:6] + "…" + assetID[len(assetID)-6:]
+}
+
+func retainText(days int) string {
+	if days <= 0 {
+		return "everything"
+	}
+	return fmt.Sprintf("%d days", days)
 }

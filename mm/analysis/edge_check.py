@@ -24,6 +24,7 @@ and one market, so they are not independent.
 import argparse
 import csv
 import datetime as dt
+import gzip
 import json
 import os
 import random
@@ -110,14 +111,24 @@ def candle_quote(rows, open_ts):
     return None
 
 
+def segment(path):
+    """A PMDE segment: path, or path.gz once PMDE has compressed it (days
+    before yesterday). The plain file wins while both exist. None if
+    neither does."""
+    if os.path.exists(path):
+        return path
+    return path + ".gz" if os.path.exists(path + ".gz") else None
+
+
 def read_capture(opens_dir, open_ts, event):
     """{ticker: [record]} of one event from the capture of its open day."""
     day = dt.datetime.fromtimestamp(open_ts, dt.timezone.utc).date().isoformat()
-    path = os.path.join(opens_dir, f"{day}.jsonl")
+    path = segment(os.path.join(opens_dir, f"{day}.jsonl"))
     out = {}
-    if not os.path.exists(path):
+    if path is None:
         return out
-    with open(path, encoding="utf-8") as f:
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8") as f:
         for line in f:
             if not line.strip():
                 continue

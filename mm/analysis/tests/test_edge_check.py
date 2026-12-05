@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 import tempfile
@@ -80,6 +81,21 @@ class PredictionsTest(unittest.TestCase):
         self.assertEqual(preds[0]["event"], "KXAAAGASD-X")
         self.assertEqual([r["strike"] for r in preds[0]["rungs"]], [3.5, 3.505])
         self.assertEqual(len(notes), 2)
+
+
+class CaptureFileTest(unittest.TestCase):
+    def test_reads_a_compressed_day(self):
+        # PMDE gzips days before yesterday in place; the plain file wins while both exist
+        open_ts = 1796216400  # 2026-12-02 13:00 UTC
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "2026-12-02.jsonl")
+            self.assertEqual(e.read_capture(d, open_ts, "E"), {})
+            with gzip.open(path + ".gz", "wt", encoding="utf-8") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in [rec(2), rec(1), dict(rec(3), event="X")]))
+            self.assertEqual([r["seq"] for r in e.read_capture(d, open_ts, "E")["M"]], [1, 2])
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps(rec(7)) + "\n")
+            self.assertEqual([r["seq"] for r in e.read_capture(d, open_ts, "E")["M"]], [7])
 
 
 if __name__ == "__main__":

@@ -337,10 +337,23 @@ int main(int argc, char** argv) {
                                  {"session", "series", "trades", "episodes", "params", "markets",
                                   "config", "log", "queue", "limits"},
                                  {});
-        std::ifstream session(args.require("session"));
-        if (!session) {
-            throw std::runtime_error("cannot open " + args.require("session"));
+        // "-" reads the session from stdin. PMDE's session recordings are
+        // never compressed, but its daily segments are once a day old;
+        // reading gzip would take zlib, which is not a dependency
+        // (CLAUDE.md), so a compressed file is piped: zcat x.gz | ... -
+        const std::string path = args.require("session");
+        if (path.ends_with(".gz")) {
+            throw std::runtime_error(path + " is compressed: run zcat '" + path +
+                                     "' | mm_replay --session - ...");
         }
+        std::ifstream file;
+        if (path != "-") {
+            file.open(path);
+            if (!file) {
+                throw std::runtime_error("cannot open " + path);
+            }
+        }
+        std::istream& session = path == "-" ? std::cin : file;
         return args.get("params") ? run_strategy(args, session) : run_consistency(args, session);
     } catch (const std::exception& e) {
         std::cerr << "mm_replay: " << e.what() << "\n";
