@@ -42,20 +42,44 @@ type Weekly struct {
 	DiskFree, DiskTotal   uint64
 	HasDisk               bool
 
-	// EdgeCheck is ladder-mm's edge check of the gas model, as its weekly
-	// job last wrote it (EdgeCheckFile), and when; empty if never.
-	EdgeCheck     string
-	EdgeCheckTime time.Time
+	// Included are the reports other weekly jobs write to the weekly
+	// directory (IncludedReports), in that order, as last written.
+	Included []Included
 }
 
-// EdgeCheckFile, under the weekly directory, is where ladder-mm's weekly
-// edge check job (mm/deploy/edge-check-weekly.sh) writes its report. The
-// summary includes it as it is: pmde does not compute it.
-const EdgeCheckFile = "edge-check.md"
+// IncludedReport is a report another weekly job writes, under the weekly
+// directory, for the summary to include as it is: pmde does not compute
+// it.
+type IncludedReport struct {
+	File  string // under the weekly directory
+	Title string // the summary's heading for it
+	Job   string // what writes it, for the summary's note
+}
 
-// edgeCheckStale is how old the edge check can be before the summary says
-// its job did not run this week.
-const edgeCheckStale = 8 * 24 * time.Hour
+// Included is one IncludedReport as last written: Text is empty if never.
+type Included struct {
+	IncludedReport
+	Text string
+	Time time.Time
+}
+
+// EdgeCheckFile is where ladder-mm's weekly edge check job writes its
+// report; AlertStrategyFile is the gas alert strategy's weekly paper
+// results.
+const (
+	EdgeCheckFile     = "edge-check.md"
+	AlertStrategyFile = "alert-strategy.md"
+)
+
+// IncludedReports are the reports the summary includes, in order.
+var IncludedReports = []IncludedReport{
+	{EdgeCheckFile, "Gas model edge check (ladder-mm)", "mm/deploy/edge-check-weekly.sh"},
+	{AlertStrategyFile, "Gas alert strategy (paper)", "gas: python3 -m paper.alerts weekly"},
+}
+
+// includedStale is how old an included report can be before the summary
+// says its job did not run this week.
+const includedStale = 8 * 24 * time.Hour
 
 // LoadWeekly gathers a Weekly from the opens directory dir (under the
 // data directory dataDir) for the week ending at now.
@@ -152,14 +176,18 @@ func LoadWeekly(dataDir, dir string, now time.Time, opts Options) (Weekly, error
 	}
 	w.DataBytes, w.OpensBytes = dirSize(dataDir), dirSize(dir)
 	w.DiskFree, w.DiskTotal, w.HasDisk = diskSpace(dataDir)
-	ec := filepath.Join(dir, weeklyDir, EdgeCheckFile)
-	if b, err := os.ReadFile(ec); err == nil {
-		w.EdgeCheck = string(b)
-		if st, err := os.Stat(ec); err == nil {
-			w.EdgeCheckTime = st.ModTime()
+	for _, r := range IncludedReports {
+		inc := Included{IncludedReport: r}
+		path := filepath.Join(dir, weeklyDir, r.File)
+		if b, err := os.ReadFile(path); err == nil {
+			inc.Text = string(b)
+			if st, err := os.Stat(path); err == nil {
+				inc.Time = st.ModTime()
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return w, fmt.Errorf("opens: %w", err)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return w, fmt.Errorf("opens: %w", err)
+		w.Included = append(w.Included, inc)
 	}
 	return w, nil
 }
@@ -360,15 +388,17 @@ func WriteWeekly(out io.Writer, w Weekly) error {
 	p("| Data directory | %.1f MB, of which opens/ %.1f MB |\n", float64(w.DataBytes)/1e6, float64(w.OpensBytes)/1e6)
 	p("\nSkips are counted from opens/skips.jsonl, captures and resyncs from captures.jsonl, by open time.\n")
 
-	p("\n## Gas model edge check (ladder-mm)\n\n")
-	if w.EdgeCheck == "" {
-		p("Not run yet: no %s in opens/%s/.\n", EdgeCheckFile, weeklyDir)
-	} else {
-		p("Written %s by mm/deploy/edge-check-weekly.sh.", w.EdgeCheckTime.UTC().Format("2006-01-02 15:04 UTC"))
-		if age := w.Now.Sub(w.EdgeCheckTime); age > edgeCheckStale {
+	for _, inc := range w.Included {
+		p("\n## %s\n\n", inc.Title)
+		if inc.Text == "" {
+			p("Not run yet: no %s in opens/%s/.\n", inc.File, weeklyDir)
+			continue
+		}
+		p("Written %s by %s.", inc.Time.UTC().Format("2006-01-02 15:04 UTC"), inc.Job)
+		if age := w.Now.Sub(inc.Time); age > includedStale {
 			p(" **Stale: %.0f days old; the weekly job did not run.**", age.Hours()/24)
 		}
-		p(" Its headings are nested under this one.\n\n%s", nestHeadings(w.EdgeCheck, 2))
+		p(" Its headings are nested under this one.\n\n%s", nestHeadings(inc.Text, 2))
 	}
 	_, err := io.WriteString(out, b.String())
 	return err

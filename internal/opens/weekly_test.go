@@ -139,6 +139,17 @@ func TestWeeklyIncludesTheEdgeCheck(t *testing.T) {
 	if strings.Contains(out, "Stale") {
 		t.Error("a day-old edge check is not stale")
 	}
+	if !strings.Contains(out, "## Gas alert strategy (paper)\n\nNot run yet: no alert-strategy.md") {
+		t.Error("no alert strategy file: want a note after the edge check")
+	}
+	alert := filepath.Join(dir, weeklyDir, AlertStrategyFile)
+	if err := os.WriteFile(alert, []byte("# Alert strategy\n\nfills 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out = summary(bmNow)
+	if i, j := strings.Index(out, "### Edge check"), strings.Index(out, "### Alert strategy\n\nfills 0"); i < 0 || j < i {
+		t.Errorf("want the alert strategy included after the edge check, got\n%s", out)
+	}
 	if out := summary(bmNow.Add(9 * 24 * time.Hour)); !strings.Contains(out, "**Stale: 10 days old") {
 		t.Error("a 10-day-old edge check must be flagged stale")
 	}

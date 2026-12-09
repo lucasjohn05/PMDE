@@ -188,6 +188,11 @@ when it runs, to `opens/weekly/<YYYY-MM-DD>.md` and
   it is the gas model against the market's opening mid on every live
   day so far, the best mid-anchored weight w, and the trial's progress to
   30 live days (mm/docs/edge-check.md).
+- **Gas alert strategy (paper)**: `opens/weekly/alert-strategy.md`, the
+  same way, written by the gas paper trader's weekly job (`python3 -m
+  paper.alerts weekly`, root's crontab, Mondays 11:30 UTC): the
+  pre-registered De Haan alert strategy's paper results
+  (gas/docs/alert-strategy.md).
 
 **Delivery.** There is no route from the droplet to an inbox with what
 is installed: no mail transfer agent or client (no `sendmail`,
