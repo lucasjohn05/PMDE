@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -109,5 +110,35 @@ func TestAppenderRecoversFromWriteError(t *testing.T) {
 	got, err := ReadJSONL[jsonlRec](path)
 	if err != nil || len(got) != 2 || got[0].N != 1 || got[1].N != 3 {
 		t.Fatalf("records = %+v, %v; want 1 and 3", got, err)
+	}
+}
+
+// Many goroutines appending to one file at once, as every session does
+// to sessions.jsonl when the scanner shuts down: every line must survive
+// whole.
+func TestAppendLineConcurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	const writers, each = 8, 10
+	var wg sync.WaitGroup
+	for w := range writers {
+		wg.Go(func() {
+			for i := range each {
+				if err := AppendLine(path, jsonlRec{N: w*each + i, S: strings.Repeat("x", 200)}); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	got, err := ReadJSONL[jsonlRec](path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[int]bool, len(got))
+	for _, r := range got {
+		seen[r.N] = true
+	}
+	if len(got) != writers*each || len(seen) != writers*each {
+		t.Fatalf("got %d lines, %d distinct; want %d", len(got), len(seen), writers*each)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // Appender appends records to one JSON Lines file, with the same
@@ -103,9 +104,20 @@ func (a *Appender) Close() error {
 	return err
 }
 
+// appendLocks serializes AppendLine per path. Opening a segment seeks
+// to the end and cuts a line without its newline as torn, so two
+// unserialized calls on one file overwrite each other's line, or cut a
+// line the other is still writing (sessions.jsonl, when every session
+// ended at once on shutdown).
+var appendLocks sync.Map // cleaned path -> *sync.Mutex
+
 // AppendLine appends one record to path and fsyncs: for logs that get a
-// line now and then, where holding the file open isn't worth it.
+// line now and then, where holding the file open isn't worth it. Safe for
+// concurrent use within the process.
 func AppendLine(path string, rec any) error {
+	mu, _ := appendLocks.LoadOrStore(filepath.Clean(path), new(sync.Mutex))
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
 	a, _, err := OpenAppender(path)
 	if err != nil {
 		return err
