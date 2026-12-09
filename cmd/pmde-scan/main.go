@@ -112,6 +112,8 @@ func main() {
 	for _, sw := range cfg.SeriesWindows {
 		log.Printf("recording %s* series for %v after each open (series_windows)", sw.Prefix, sw.Window)
 	}
+	log.Printf("kalshi connections, worst case: %d captures + sessions + pmde's %d + %d reserved for live trading = %d of %d",
+		cfg.MaxConcurrent, opens.PMDEConnections, opens.LiveTradingReserve, opens.ConnectionBudget(cfg.MaxConcurrent), opens.KalshiConnectionLimit)
 
 	var sessions *opens.Sessions
 	if len(cfg.Sessions) > 0 {

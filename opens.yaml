@@ -124,8 +124,8 @@ series:
   # Hourly temperature, four cities (added 2026-11-16 for the maker/flow
   # study). One 10-rung event per series per hour: opens at HH:00Z, closes
   # at HH+1:00Z, settles on Synoptic Data's reading per Kalshi's weather
-  # index. Recorded for 30m (series_windows): 4 connections from every
-  # top of the hour to half past.
+  # index. Recorded for the default window since 2026-12-09 (30m from
+  # 11-16 to 12-09; the opens analysis is in NOTES.md).
   - KXTEMPNYCHS
   - KXTEMPCHIHS
   - KXTEMPLAXHS
@@ -250,10 +250,6 @@ window: 60s
 # well under max_concurrent.
 series_windows:
   - {prefix: KXAAAGASCD, window: 30m}
-  - {prefix: KXTEMPNYCHS, window: 30m}
-  - {prefix: KXTEMPCHIHS, window: 30m}
-  - {prefix: KXTEMPLAXHS, window: 30m}
-  - {prefix: KXTEMPMIAH, window: 30m}
 
 # Captures running at once. A capture is one websocket connection
 # covering all the rungs of one event that open together. An event past
@@ -279,7 +275,14 @@ series_windows:
 # at 51 (gas). Worst case at 15:00Z: 48 weather + 6 others + 4 hourly temp
 # + up to 100 new series (max_new_series) = 158. 160 covers that; 160 +
 # pmde's 4 = 164 of Kalshi's 200. Memory was 26 MB at 50 captures.
-max_concurrent: 160
+#
+# Lowered to 140 on 2026-12-09, to guarantee the account's connections
+# (Kalshi's 200 is per account, shared with pmde and mm_live): 140 + 32
+# sessions + pmde's 4 + 10 reserved for live trading = 186. The scanner
+# refuses to start over 200 (opens.ConnectionBudget). Peak in the 7 days
+# before was 56 (14:59Z 12-07); a 100-new-series day like 11-14 could
+# now skip a few whole events, counted in opens_skipped_total.
+max_concurrent: 140
 
 # How often to poll the watched series' unopened markets, and the
 # series list.

@@ -173,6 +173,31 @@ func LoadConfig(path string) (Config, error) {
 	return c, nil
 }
 
+// The account's websocket connection budget. Kalshi limits concurrent
+// connections per user, across all of the account's API keys: 200 on
+// the Basic, Advanced and Expert tiers (docs.kalshi.com, "Rate limits";
+// a handshake past it gets 429). pmde, the scanner and mm_live all
+// trade or record on one account, so the scanner's own worst case
+// (MaxConcurrent captures plus the session cap) must leave room for
+// pmde and for live trading: ParseConfig refuses a max_concurrent that
+// doesn't (decided 2026-12-09).
+const (
+	KalshiConnectionLimit = 200
+	// PMDEConnections is pmde's allowance: one connection per Kalshi
+	// market in pairs.yaml (2 in Dec 2026; TestPairsWithinPMDEAllowance
+	// keeps the file within it).
+	PMDEConnections = 4
+	// LiveTradingReserve is kept free for mm_live (2 connections) and
+	// its reconnects.
+	LiveTradingReserve = 10
+)
+
+// ConnectionBudget is the scanner's worst case at maxConcurrent plus
+// pmde's allowance and the live-trading reserve.
+func ConnectionBudget(maxConcurrent int) int {
+	return maxConcurrent + maxSessionRecordings + PMDEConnections + LiveTradingReserve
+}
+
 // ParseConfig parses and validates a scanner config:
 //
 //	series: [KXHIGHNY, KXHIGHCHI]
@@ -255,6 +280,10 @@ func ParseConfig(data []byte) (Config, error) {
 			return Config{}, errors.New("max_concurrent must be at least 1")
 		}
 		c.MaxConcurrent = *f.MaxConcurrent
+	}
+	if n := ConnectionBudget(c.MaxConcurrent); n > KalshiConnectionLimit {
+		return Config{}, fmt.Errorf("max_concurrent %d: captures + %d sessions + pmde's %d + the %d reserved for live trading is %d, over Kalshi's %d connections per account",
+			c.MaxConcurrent, maxSessionRecordings, PMDEConnections, LiveTradingReserve, n, KalshiConnectionLimit)
 	}
 	for _, d := range []struct {
 		name string

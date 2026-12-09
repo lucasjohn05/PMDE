@@ -31,8 +31,8 @@ const (
 	// four (Friday opens Saturday's to Monday's events while Thursday's
 	// is still recorded). This keeps a config mistake from holding the
 	// account's connections. A group past the cap is started by a later
-	// poll, once a slot frees. 32 + max_concurrent (160) + pmde's 4 is
-	// 196 of Kalshi's 200.
+	// poll, once a slot frees. Counted in the account's connection
+	// budget (ConnectionBudget).
 	maxSessionRecordings = 32
 )
 

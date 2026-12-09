@@ -443,10 +443,25 @@ KXAAAGASD?? state ladders from event date 2026-11-15; those 50 are in
 passed the triage only on 1c/99c stub books, for the flow columns.
 `series_windows` records the bucket series for 30m instead of 60s:
 their maker quotes 5-20 minutes after the open.
-`max_concurrent` is 100 because 50 of those events open at the same
-instant (15:00Z daily). The 51 gas events open together at 13:00Z;
-with the new-series events opening then (25 on 2026-11-13) that is 76
-captures, under the cap.
+`max_concurrent` is 140 (2026-12-09; 160 before, 100 before that). 50
+daily events open at the same instant (15:00Z) and the 51 gas events at
+13:00Z, with new-series events on top; the 7-day peak before the change
+was 56. The cap is set by the account's connection budget, not the
+worst burst: see "Connection budget" below.
+
+### Connection budget
+
+Kalshi limits concurrent websocket connections per account, across all
+of its API keys: 200 on the Basic, Advanced and Expert tiers; past it a
+handshake gets 429. pmde, the scanner and mm_live share one account.
+The budget is `max_concurrent` (140) + session recordings (at most 32)
++ pmde's allowance (4; one per Kalshi market in pairs.yaml, 2 now) + 10
+reserved for live trading (mm_live uses 2) = 186. `ParseConfig`
+refuses a `max_concurrent` that takes this past 200
+(`opens.ConnectionBudget`), so pmde-scan does not start, and it logs
+the budget at startup. A test keeps pairs.yaml within pmde's
+allowance. On a burst over the cap, whole events are skipped and
+counted in `opens_skipped_total`.
 
 ## Session recordings
 
@@ -472,7 +487,8 @@ nothing the open capture, backfill or reports read.
   `complete` is true only if it was subscribed before the open and
   never resynced, so a long day with a reconnect is `false`: read the
   `stale` records for where the holes are.
-- **Connections.** Not counted in `max_concurrent`; at most 32 at once.
+- **Connections.** Not counted in `max_concurrent`; at most 32 at once,
+  counted in the connection budget.
 - **Compressed** to `.jsonl.gz` by pmde once a file has gone 48 hours
   unmodified (docs/reference.md, "Disk"). `mm_replay` reads one piped:
   `zcat x.jsonl.gz | mm_replay --session - ...`.
@@ -862,7 +878,8 @@ market limit (error 26) and a command rate limit (error 27). 300
 markets on one subscription was accepted; where the limit is above
 that is not known. A ladder wider than it would fail to subscribe; the
 capture logs the venue's error, retries, and ends incomplete. The
-connection limit is 200 on the lower tiers, shared with `pmde`.
+connection limit is 200 per account on the lower tiers, shared with
+`pmde` and mm_live (see "Connection budget").
 
 **The market object has no series ticker.** Discovery asks for each
 watched series' unopened markets by `series_ticker`, so the series is

@@ -184,15 +184,17 @@ func TestRepoOpensConfig(t *testing.T) {
 	if c.Quote != DefaultQuoteRule() || len(c.Series) == 0 {
 		t.Errorf("opens.yaml: quote %+v, %d series", c.Quote, len(c.Series))
 	}
-	// The hourly temperature series record for 30m; the cap covers the
-	// worst modelled 15:00Z burst (158 captures).
+	// Since 2026-12-09 the hourly temperature series record for the
+	// default window, and the cap leaves the account's connection budget
+	// (pmde, live trading) intact rather than covering every modelled
+	// 15:00Z burst.
 	for _, s := range []string{"KXTEMPNYCHS", "KXTEMPCHIHS", "KXTEMPLAXHS", "KXTEMPMIAH"} {
-		if w := c.WindowFor(s); w != 30*time.Minute {
-			t.Errorf("opens.yaml: %s window %s, want 30m", s, w)
+		if w := c.WindowFor(s); w != c.Window {
+			t.Errorf("opens.yaml: %s window %s, want the default %s", s, w, c.Window)
 		}
 	}
-	if c.MaxConcurrent < 158 {
-		t.Errorf("opens.yaml: max_concurrent %d is under the modelled worst case 158", c.MaxConcurrent)
+	if c.MaxConcurrent != 140 || ConnectionBudget(c.MaxConcurrent) > KalshiConnectionLimit {
+		t.Errorf("opens.yaml: max_concurrent %d, connection budget %d", c.MaxConcurrent, ConnectionBudget(c.MaxConcurrent))
 	}
 }
 
