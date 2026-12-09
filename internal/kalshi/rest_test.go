@@ -365,3 +365,42 @@ func TestDecodeCandleMean(t *testing.T) {
 		t.Errorf("%+v", cs)
 	}
 }
+
+// The quote and rules fields, as in a live open market (December 2026):
+// an empty ask comes as $1 and is read as none.
+func TestMarketsTopOfBookAndRules(t *testing.T) {
+	r, _ := testREST(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Query().Get("event_ticker") != "KXGGCOUNT-10JAN27DEB" {
+			t.Errorf("query %q", req.URL.RawQuery)
+		}
+		fmt.Fprint(w, `{"markets":[{"ticker":"KXGGCOUNT-10JAN27DEB-1","event_ticker":"KXGGCOUNT-10JAN27DEB",
+"open_time":"2026-12-09T00:00:00Z","rules_primary":"If Wildwood has had at least 2 wins, then the market resolves to Yes.",
+"yes_bid_dollars":"0.8200","yes_bid_size_fp":"200.00","yes_ask_dollars":"0.9200","yes_ask_size_fp":"150.50"},
+{"ticker":"KXGGCOUNT-10JAN27DEB-2","event_ticker":"KXGGCOUNT-10JAN27DEB","open_time":"2026-12-09T00:00:00Z",
+"yes_bid_dollars":"0.0000","yes_bid_size_fp":"0.00","yes_ask_dollars":"1.0000","yes_ask_size_fp":"0.00"}]}`)
+	})
+	got, err := r.Markets(context.Background(), MarketsQuery{Event: "KXGGCOUNT-10JAN27DEB"})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%d markets, %v", len(got), err)
+	}
+	if m := got[0]; m.YesBid != 8200 || m.YesBidSz != 20000 || m.YesAsk != 9200 || m.YesAskSz != 15050 ||
+		!strings.HasPrefix(m.Rules, "If Wildwood") {
+		t.Errorf("quoted market decoded as %+v", m)
+	}
+	if m := got[1]; m.YesBid != 0 || m.YesAsk != 0 || m.YesBidSz != 0 || m.YesAskSz != 0 {
+		t.Errorf("empty book decoded as %+v", m)
+	}
+}
+
+func TestSeriesSettlementSources(t *testing.T) {
+	r, _ := testREST(t, func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprint(w, `{"series":[{"ticker":"KXAAAGASD","frequency":"daily","settlement_sources":[{"name":"AAA","url":"https://gasprices.aaa.com/"}]}]}`)
+	})
+	got, err := r.SeriesList(context.Background(), time.Time{})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v %v", got, err)
+	}
+	if s := got[0].SettlementSources; len(s) != 1 || s[0].Name != "AAA" || s[0].URL != "https://gasprices.aaa.com/" {
+		t.Errorf("sources %+v", s)
+	}
+}

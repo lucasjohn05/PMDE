@@ -258,6 +258,17 @@ type Series struct {
 	// wrote the number.
 	FeeType       string      `json:"fee_type,omitempty"`
 	FeeMultiplier json.Number `json:"fee_multiplier,omitempty"`
+
+	// SettlementSources are the sources the contract settles on, as the
+	// series lists them (a name, and a URL that is sometimes just
+	// kalshi.com).
+	SettlementSources []SettlementSource `json:"settlement_sources,omitempty"`
+}
+
+// SettlementSource is one of a series' settlement_sources.
+type SettlementSource struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
 }
 
 // SeriesList fetches GET /series, which is not paginated: one response
@@ -351,6 +362,15 @@ type Market struct {
 	HasSettlement bool
 
 	VolumeCenti int64
+
+	// Rules is rules_primary, the contract's settlement rule in words.
+	Rules string
+
+	// The top of the book when it was listed: the best yes bid and ask
+	// in bps (0 if none), with their sizes in hundredths of a contract.
+	// Kalshi sends a missing ask as $1, which is read as none (0).
+	YesBid, YesAsk     int
+	YesBidSz, YesAskSz int64
 }
 
 type marketWire struct {
@@ -367,6 +387,11 @@ type marketWire struct {
 	SettlementTS    string      `json:"settlement_ts"`
 	SettlementValue string      `json:"settlement_value_dollars"`
 	VolumeFP        string      `json:"volume_fp"`
+	RulesPrimary    string      `json:"rules_primary"`
+	YesBid          string      `json:"yes_bid_dollars"`
+	YesAsk          string      `json:"yes_ask_dollars"`
+	YesBidSize      string      `json:"yes_bid_size_fp"`
+	YesAskSize      string      `json:"yes_ask_size_fp"`
 }
 
 func (w marketWire) market() (Market, error) {
@@ -389,6 +414,15 @@ func (w marketWire) market() (Market, error) {
 		m.SettlementBps, m.HasSettlement = bps, true
 	}
 	m.VolumeCenti, _ = parseFixedPoint(w.VolumeFP, 2)
+	m.Rules = w.RulesPrimary
+	if bps, ok := parseBps(w.YesBid); ok && bps > 0 && bps < 10000 {
+		m.YesBid = bps
+		m.YesBidSz, _ = parseFixedPoint(w.YesBidSize, 2)
+	}
+	if bps, ok := parseBps(w.YesAsk); ok && bps > 0 && bps < 10000 {
+		m.YesAsk = bps
+		m.YesAskSz, _ = parseFixedPoint(w.YesAskSize, 2)
+	}
 	return m, nil
 }
 
@@ -407,6 +441,7 @@ func parseBps(s string) (bps int, ok bool) {
 // and the settled-time filter only with status settled (or none).
 type MarketsQuery struct {
 	Series     string    // series_ticker
+	Event      string    // event_ticker
 	Status     string    // unopened, open, paused, closed or settled
 	Tickers    []string  // tickers, comma-separated on the wire
 	MinSettled time.Time // min_settled_ts
@@ -437,6 +472,9 @@ func (r *REST) Markets(ctx context.Context, mq MarketsQuery) ([]Market, error) {
 	}
 	if len(mq.Tickers) > 0 {
 		q.Set("tickers", strings.Join(mq.Tickers, ","))
+	}
+	if mq.Event != "" && !mq.Historical {
+		q.Set("event_ticker", mq.Event)
 	}
 	if !mq.Historical {
 		if mq.Status != "" {
