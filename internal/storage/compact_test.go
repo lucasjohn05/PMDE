@@ -56,7 +56,9 @@ func TestCompact(t *testing.T) {
 	put(t, filepath.Join(dir, "kalshi/KX-A/2026-12-05.ticks.jsonl"), ticks, compactNow)                        // today: kept
 	put(t, filepath.Join(dir, "opens/events/S/2026-11-30.jsonl"), "{\"n\":1}\n", old)                          // an open capture day
 	put(t, filepath.Join(dir, "opens/events/S/2026-12-01.jsonl"), "{\"n\":1}\n", compactNow.Add(-time.Minute)) // written a minute ago: left
-	put(t, filepath.Join(dir, "opens/sessions/S/S-26DEC01.jsonl"), "{\"n\":1}\n", old)                         // per event: never
+	put(t, filepath.Join(dir, "opens/sessions/S/S-26DEC01.jsonl"), "{\"n\":1}\n", old)                         // a session quiet 48h: compressed
+	put(t, filepath.Join(dir, "opens/sessions/S/S-26DEC04.jsonl"), "{\"n\":1}\n", old.Add(time.Minute))         // quiet just under 48h: left
+	put(t, filepath.Join(dir, "opens/sessions.jsonl"), "{\"n\":1}\n", old)                                      // a log: never
 	put(t, filepath.Join(dir, "opens/captures.jsonl"), "{\"n\":1}\n", old)                                     // a log: never
 	put(t, filepath.Join(dir, "runs.jsonl"), "{\"n\":1}\n", old)
 	put(t, filepath.Join(dir, "opens/events/T/2026-11-29.jsonl"), "{\"n\":2}\n", old)
@@ -69,7 +71,7 @@ func TestCompact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Compressed != 3 || st.Skipped != 1 || st.Deleted != 0 {
+	if st.Compressed != 4 || st.Skipped != 1 || st.Deleted != 0 {
 		t.Fatalf("stats %+v, logs %q", st, logs)
 	}
 	want := []string{
@@ -82,13 +84,15 @@ func TestCompact(t *testing.T) {
 		"opens/events/S/2026-12-01.jsonl",
 		"opens/events/T/2026-11-29.jsonl",
 		"opens/events/T/2026-11-29.jsonl.gz",
-		"opens/sessions/S/S-26DEC01.jsonl",
+		"opens/sessions.jsonl",
+		"opens/sessions/S/S-26DEC01.jsonl.gz",
+		"opens/sessions/S/S-26DEC04.jsonl",
 		"runs.jsonl",
 	}
 	if got := files(t, dir); !slices.Equal(got, want) {
 		t.Fatalf("files after compaction:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if st.BytesBefore != int64(len(ticks)+len("{\"t\":1}\n")+len("{\"n\":1}\n")) || st.BytesAfter <= 0 || st.BytesAfter >= st.BytesBefore {
+	if st.BytesBefore != int64(len(ticks)+len("{\"t\":1}\n")+2*len("{\"n\":1}\n")) || st.BytesAfter <= 0 || st.BytesAfter >= st.BytesBefore {
 		t.Errorf("bytes %d -> %d", st.BytesBefore, st.BytesAfter)
 	}
 	// Read back through the readers, by the plain name.

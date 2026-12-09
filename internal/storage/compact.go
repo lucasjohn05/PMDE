@@ -22,11 +22,32 @@ import (
 // A daily segment is a file named by its UTC day: <YYYY-MM-DD>.jsonl or
 // <YYYY-MM-DD>.<kind>.jsonl, anywhere under the data directory (tick
 // segments, the open scanner's events/<series>/<day>.jsonl and series
-// snapshots). Files named otherwise (runs.jsonl, captures.jsonl, the
-// per-event session recordings) are append-only logs or per-event files
-// and are never touched.
+// snapshots). The open scanner's per-event session recordings,
+// sessions/<series>/<event>.jsonl, are compressed too, once unmodified
+// for sessionQuiet. Other files (runs.jsonl, captures.jsonl,
+// sessions.jsonl) are append-only logs and are never touched.
 
 var segmentDay = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(\.[a-z0-9]+)?\.jsonl$`)
+
+// sessionsDir is the directory holding the per-event session recordings
+// (opens/sessions/<series>/<event>.jsonl): a file directly in a
+// subdirectory of a directory of this name.
+const sessionsDir = "sessions"
+
+// sessionQuiet is how long a session recording must go unmodified
+// before it is compressed. A recording runs to its markets' close_time,
+// at most 24h at a time, and every (re)start writes a snapshot, so a
+// file quiet for two days is no longer being written. RetainDays never
+// deletes these.
+const sessionQuiet = 48 * time.Hour
+
+// isSession reports whether path is a per-event session recording.
+func isSession(path, name string) bool {
+	if !strings.HasSuffix(name, ".jsonl") || name == "sessions.jsonl" {
+		return false
+	}
+	return filepath.Base(filepath.Dir(filepath.Dir(path))) == sessionsDir
+}
 
 // compressQuiet is how long a segment must go unmodified before it is
 // compressed: a guard on top of the day rule, so a file still being
@@ -62,7 +83,8 @@ type CompactStats struct {
 
 // Compact compresses every daily segment under dir whose day is before
 // yesterday (UTC; the day ended more than a day ago) and that has not
-// been modified for compressQuiet, then applies RetainDays. Each file is
+// been modified for compressQuiet, and every session recording not
+// modified for sessionQuiet, then applies RetainDays. Each file is
 // compressed to a temporary file, which is read back and checked against
 // the original (length and SHA-256) before it is renamed into place and
 // the original removed. Errors on one file are logged and the pass goes
@@ -98,12 +120,14 @@ func Compact(dir string, now time.Time, cfg CompactConfig, logf func(string, ...
 			}
 			return nil
 		}
-		m := segmentDay.FindStringSubmatch(name)
-		if m == nil || m[1] >= cutoff {
+		quiet := compressQuiet
+		if isSession(path, name) {
+			quiet = sessionQuiet
+		} else if m := segmentDay.FindStringSubmatch(name); m == nil || m[1] >= cutoff {
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || now.Sub(info.ModTime()) < compressQuiet {
+		if err != nil || now.Sub(info.ModTime()) < quiet {
 			return nil
 		}
 		if cfg.MinFree > 0 {

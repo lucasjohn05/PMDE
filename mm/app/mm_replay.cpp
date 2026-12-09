@@ -352,9 +352,9 @@ int main(int argc, char** argv) {
                                  {"session", "series", "trades", "episodes", "params", "markets",
                                   "config", "log", "queue", "limits", "fair-mode", "mid-weight"},
                                  {});
-        // "-" reads the session from stdin. PMDE's session recordings are
-        // never compressed, but its daily segments are once a day old;
-        // reading gzip would take zlib, which is not a dependency
+        // "-" reads the session from stdin. PMDE gzips a session recording
+        // once it has gone two days unmodified (and daily segments once a
+        // day old); reading gzip would take zlib, which is not a dependency
         // (CLAUDE.md), so a compressed file is piped: zcat x.gz | ... -
         const std::string path = args.require("session");
         if (path.ends_with(".gz")) {

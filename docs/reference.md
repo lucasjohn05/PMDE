@@ -858,8 +858,12 @@ ended more than a day ago, so today's and yesterday's stay plain. A
 daily segment is a file named `<YYYY-MM-DD>.jsonl` or
 `<YYYY-MM-DD>.<kind>.jsonl`: tick and bar segments, the open scanner's
 `opens/events/<series>/<day>.jsonl` and `opens/series/<day>.jsonl`.
-Append-only logs (`runs.jsonl`, `opens/captures.jsonl`, `backfill.jsonl`)
-and per-event session recordings are never touched. It runs 2 minutes
+Per-event session recordings (`opens/sessions/<series>/<event>.jsonl`)
+are compressed once unmodified for 48 hours: a recording runs at most 24h
+at a time and writes a snapshot on every start, so two quiet days means it
+has ended (the national ladder's grew to 216 MB a day by 12-08). Append-only
+logs (`runs.jsonl`, `opens/captures.jsonl`, `opens/sessions.jsonl`,
+`backfill.jsonl`) are never touched; retention never deletes session files. It runs 2 minutes
 after start, then hourly, on files unmodified for an hour, and only if
 the volume has a third of the file's size plus 200 MB free. Each file is
 compressed to a temporary file, read back and compared (length and

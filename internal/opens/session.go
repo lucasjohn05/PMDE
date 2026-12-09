@@ -25,12 +25,15 @@ const (
 	// picked up again by the next poll while it is still open.
 	sessionMax = 24 * time.Hour
 
-	// maxSessionRecordings caps session connections at once. A session
+	// maxSessionRecordings caps session connections at once. A ladder
 	// series has one event trading at a time, plus a connection per
-	// batch of rungs added during the day; this keeps a config mistake
-	// from holding the account's connections. A group past the cap is
-	// started by a later poll, once a slot frees.
-	maxSessionRecordings = 8
+	// batch of rungs added during the day; a gas bucket series has up to
+	// four (Friday opens Saturday's to Monday's events while Thursday's
+	// is still recorded). This keeps a config mistake from holding the
+	// account's connections. A group past the cap is started by a later
+	// poll, once a slot frees. 32 + max_concurrent (160) + pmde's 4 is
+	// 196 of Kalshi's 200.
+	maxSessionRecordings = 32
 )
 
 // Sessions records the whole trading session of the markets of some

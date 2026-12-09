@@ -210,9 +210,24 @@ backfill_only:
 # Kalshi lists: no KXAAAGASD?? state ladder has been listed since event
 # date 2026-11-14. One connection 13:00Z-05:00Z, plus one for each batch
 # of rungs Kalshi adds during the day; these are outside max_concurrent
-# (at most 8 at once), so add them to the 200-connection budget below.
+# (at most 32 at once), so add them to the 200-connection budget below.
+#
+# The bucket markets of the six cycling states (added 2026-12-08), for the
+# gas alert strategy (gas/docs/alert-strategy.md): what a De Haan alert
+# could buy during the day. Each event opens 13:00Z the day before (up to
+# 3 days before on weekends) and closes when AAA publishes, ~08:30Z, but
+# its close_time is a week out, so each recording runs 24h, and a still-
+# open event is picked up again by the next poll. One connection per
+# event: 6-24 at once. Finished recordings are gzipped after two quiet
+# days (docs/reference.md, "Disk").
 sessions:
   - KXAAAGASD
+  - KXAAAGASCDIL
+  - KXAAAGASCDIN
+  - KXAAAGASCDKY
+  - KXAAAGASCDMI
+  - KXAAAGASCDOH
+  - KXAAAGASCDWI
 
 # Also record series that first appear in Kalshi's series list after
 # the scanner's first snapshot, for new_series_days after they're seen,

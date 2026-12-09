@@ -405,7 +405,10 @@ nothing the open capture, backfill or reports read.
   `complete` is true only if it was subscribed before the open and
   never resynced, so a long day with a reconnect is `false`: read the
   `stale` records for where the holes are.
-- **Connections.** Not counted in `max_concurrent`; at most 8 at once.
+- **Connections.** Not counted in `max_concurrent`; at most 32 at once.
+- **Compressed** to `.jsonl.gz` by pmde once a file has gone 48 hours
+  unmodified (docs/reference.md, "Disk"). `mm_replay` reads one piped:
+  `zcat x.jsonl.gz | mm_replay --session - ...`.
 
 ## Files, under `<data-dir>/opens`
 
