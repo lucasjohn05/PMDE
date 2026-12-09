@@ -126,6 +126,28 @@ groups by series, repeats at most every 30 days, and keeps firing for
 15 minutes across scrape gaps, so a scanner restart does not send it
 again.
 
+### Which new series are watched
+
+Under `max_new_series`, new series are ranked by what they are likely
+to give, not by age alone (2026-12-09). On 12-05 a restart after the
+disk-full outage detected 166 series at one instant; the old rule (most
+recent first, ties by ticker) kept the first 100 by name, and 65 of them
+had no markets and 93 had already opened, while 8 with opens to come
+were never captured. `Discovery.Watched` now sorts by:
+
+1. markets still to open (the last market poll found some), then
+   unchecked (never polled, or found empty over an hour ago,
+   `emptyRecheck`), then found empty;
+2. more events a day (the tracker's profile, else Kalshi's frequency
+   label);
+3. more recently detected;
+4. ticker.
+
+A series found empty leaves its slot to an unchecked one at the next
+market poll (every minute), so a big batch is sorted out in a few
+minutes. A series only counts as empty for an hour, then gets a slot
+again when one is free, so one that lists events later is seen.
+
 ## New series: profile, opening, follow-ups and the digest
 
 Since 2026-12-09 (`internal/opens/tracker.go`, a goroutine of pmde-scan
@@ -419,7 +441,7 @@ passes 200,000 markets is counted on what was listed (marked `+`).
 | `backfill_only` | none | Series backfilled and reported on but not captured (no sizes). |
 | `include_new_series` | `true` | Also capture series first seen after the first snapshot. |
 | `new_series_days` | 14 | How long a new series stays watched. |
-| `max_new_series` | 100 | At most this many new series (the most recent). |
+| `max_new_series` | 100 | At most this many new series, ranked (see "Which new series are watched"). |
 | `lead` | `5s` | Subscribe this long before `open_time`. |
 | `window` | `60s` | Record until this long after `open_time`. |
 | `sessions` | none | Series recorded for their whole trading session, open to close, to `sessions/` (see "Session recordings"). Independent of the open capture. |

@@ -34,6 +34,12 @@ const (
 // missed.
 const seriesOverlap = 10 * time.Minute
 
+// emptyRecheck: a new series whose last market poll found no unopened
+// markets ranks last under the max_new_series cap (Watched), until this
+// long after that poll; then it is unchecked again and gets a slot when
+// one is free, so a series that lists new events later is seen.
+const emptyRecheck = time.Hour
+
 // NewSeriesRecord is one line of new_series.jsonl: a series that was in
 // no earlier snapshot.
 type NewSeriesRecord struct {
@@ -62,7 +68,12 @@ type Discovery struct {
 	Logf     func(format string, args ...any)
 	Now      func() time.Time // nil: time.Now
 
-	mu sync.Mutex // guards newSeries and newInfo, which NewSeries reads from other goroutines
+	// EventsPerDay ranks new series under the max_new_series cap
+	// (Watched): the Tracker's profile. Nil, or ok false: the series'
+	// frequency label.
+	EventsPerDay func(series string) (perDay float64, ok bool)
+
+	mu sync.Mutex // guards newSeries, newInfo and unopened, which other goroutines read
 
 	known      map[string]bool            // every series ticker seen so far
 	baseline   bool                       // a snapshot exists, so an unknown series is a new one
@@ -72,6 +83,13 @@ type Discovery struct {
 	lastSeries time.Time                  // start of the last successful series poll
 	watched    map[string]bool            // as of the last market poll
 	events     map[string]bool            // event tickers already written to events.jsonl
+	unopened   map[string]unopenedCount   // new series -> its last market poll; guarded by mu
+}
+
+// unopenedCount is what a market poll found for a series.
+type unopenedCount struct {
+	n  int // unopened markets
+	at time.Time
 }
 
 func (d *Discovery) now() time.Time {
@@ -93,7 +111,7 @@ func (d *Discovery) Load() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.known, d.newSeries, d.newInfo = map[string]bool{}, map[string]time.Time{}, map[string]NewSeriesRecord{}
-	d.watched, d.events = map[string]bool{}, map[string]bool{}
+	d.watched, d.events, d.unopened = map[string]bool{}, map[string]bool{}, map[string]unopenedCount{}
 
 	latest, day, err := LatestSnapshot(d.Dir)
 	if err != nil {
@@ -252,8 +270,23 @@ func (d *Discovery) RecentNewSeries() []NewSeriesRecord {
 }
 
 // Watched is the series whose opens are captured: the allowlist, plus
-// (with IncludeNewSeries) the series detected within NewSeriesFor, the
-// most recent MaxNewSeries of them. Sorted.
+// (with IncludeNewSeries) up to MaxNewSeries of the series detected
+// within NewSeriesFor. Sorted.
+//
+// Under the cap, new series are ranked by what they are likely to give,
+// not by age alone (decided 2026-12-09, after the 12-05 restart detected
+// 166 series at once and the cap kept the first 100 by ticker, most with
+// no markets or already open):
+//
+//  1. markets still to open (the last market poll found some), then
+//     unchecked (never polled, or found empty over emptyRecheck ago),
+//     then found empty;
+//  2. more events a day first (EventsPerDay, else the frequency label);
+//  3. more recently detected first;
+//  4. ticker.
+//
+// Unchecked series take the slots the empty ones leave, so a batch is
+// sorted out within a few market polls.
 func (d *Discovery) Watched() []string {
 	set := map[string]bool{}
 	for _, s := range d.Cfg.Series {
@@ -261,28 +294,46 @@ func (d *Discovery) Watched() []string {
 	}
 	if d.Cfg.IncludeNewSeries {
 		now := d.now()
-		type seen struct {
+		type cand struct {
 			ticker string
 			at     time.Time
+			class  int // 0 has unopened markets, 1 unchecked, 2 empty
+			perDay float64
 		}
-		var recent []seen
+		var cands []cand
 		d.mu.Lock()
-		defer d.mu.Unlock()
 		for ticker, at := range d.newSeries {
 			// A new series' ticker becomes a directory name; one that
 			// isn't safe as one is not captured.
-			if now.Sub(at) <= d.Cfg.NewSeriesFor && !set[ticker] && storage.SafeComponent(ticker) {
-				recent = append(recent, seen{ticker, at})
+			if now.Sub(at) > d.Cfg.NewSeriesFor || set[ticker] || !storage.SafeComponent(ticker) {
+				continue
+			}
+			c := cand{ticker: ticker, at: at, class: 1}
+			if u, ok := d.unopened[ticker]; ok {
+				switch {
+				case u.n > 0:
+					c.class = 0
+				case now.Sub(u.at) < emptyRecheck:
+					c.class = 2
+				}
+			}
+			c.perDay = frequencyPerDay(d.newInfo[ticker].Frequency)
+			cands = append(cands, c)
+		}
+		d.mu.Unlock()
+		if d.EventsPerDay != nil {
+			for i := range cands {
+				if v, ok := d.EventsPerDay(cands[i].ticker); ok {
+					cands[i].perDay = v
+				}
 			}
 		}
-		slices.SortFunc(recent, func(a, b seen) int {
-			if c := b.at.Compare(a.at); c != 0 {
-				return c
-			}
-			return cmp.Compare(a.ticker, b.ticker)
+		slices.SortFunc(cands, func(a, b cand) int {
+			return cmp.Or(cmp.Compare(a.class, b.class), cmp.Compare(b.perDay, a.perDay),
+				b.at.Compare(a.at), cmp.Compare(a.ticker, b.ticker))
 		})
-		for _, s := range recent[:min(len(recent), d.Cfg.MaxNewSeries)] {
-			set[s.ticker] = true
+		for _, c := range cands[:min(len(cands), d.Cfg.MaxNewSeries)] {
+			set[c.ticker] = true
 		}
 	}
 	out := make([]string, 0, len(set))
@@ -324,6 +375,11 @@ func (d *Discovery) PollMarkets(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("%s: %w", series, err))
 			continue
 		}
+		d.mu.Lock()
+		if _, isNew := d.newSeries[series]; isNew {
+			d.unopened[series] = unopenedCount{n: len(markets), at: d.now()}
+		}
+		d.mu.Unlock()
 		added, vanished := d.Schedule.Update(series, markets)
 		if vanished > 0 {
 			d.Metrics.Skipped(metrics.SkipVanished, vanished)

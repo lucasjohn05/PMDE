@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -428,5 +429,81 @@ func TestParseConfig(t *testing.T) {
 		if _, err := ParseConfig([]byte(bad)); err == nil {
 			t.Errorf("%s: no error for %q", name, bad)
 		}
+	}
+}
+
+// The 12-05 case: a batch of new series detected at one instant, more
+// than the cap, most with nothing to open. The cap must not keep the
+// first by ticker: series found empty give their slots to unchecked
+// ones, so within a few polls every series with markets to open is
+// watched, whatever its name.
+func TestMaxNewSeriesRanksByUsefulness(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxNewSeries = 10
+	rig := newDiscoveryRig(t, cfg)
+	ctx := context.Background()
+	rig.fake.series = []string{"OLD"}
+	if err := rig.d.PollSeries(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rig.now = rig.now.Add(time.Minute)
+	open := rig.now.Add(3 * time.Hour)
+	rig.fake.set(func() {
+		for i := range 30 {
+			rig.fake.series = append(rig.fake.series, fmt.Sprintf("S%02d", i))
+		}
+		for _, s := range []string{"S25", "S27", "S29"} {
+			rig.fake.unopened[s] = []string{marketJSON(s+"-26DEC08-T1", s+"-26DEC08", open)}
+		}
+	})
+	if err := rig.d.PollSeries(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := rig.d.Watched(); fmt.Sprint(got) != "[S00 S01 S02 S03 S04 S05 S06 S07 S08 S09]" {
+		t.Fatalf("first watched %v", got) // all unchecked: by ticker
+	}
+	for range 3 {
+		if err := rig.d.PollMarkets(ctx); err != nil {
+			t.Fatal(err)
+		}
+		rig.now = rig.now.Add(time.Minute)
+	}
+	got := rig.d.Watched()
+	for _, s := range []string{"S25", "S27", "S29"} {
+		if !slices.Contains(got, s) {
+			t.Errorf("%s has markets to open but is not watched: %v", s, got)
+		}
+	}
+	if n := rig.d.Schedule.Len(); n != 3 {
+		t.Errorf("%d scheduled, want 3", n)
+	}
+	// An hour on, the empty ones are unchecked again and take the
+	// remaining slots; the three with markets keep theirs.
+	rig.now = rig.now.Add(emptyRecheck)
+	got = rig.d.Watched()
+	if fmt.Sprint(got) != "[S00 S01 S02 S03 S04 S05 S06 S25 S27 S29]" {
+		t.Errorf("after the recheck interval: %v", got)
+	}
+}
+
+// Among series alike otherwise, more events a day wins: the Tracker's
+// profile, else the frequency label.
+func TestMaxNewSeriesPrefersEventsPerDay(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxNewSeries = 2
+	rig := newDiscoveryRig(t, cfg)
+	ctx := context.Background()
+	rig.fake.series = []string{"OLD"}
+	if err := rig.d.PollSeries(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rig.now = rig.now.Add(time.Minute)
+	rig.fake.set(func() { rig.fake.series = append(rig.fake.series, "A", "B", "C") })
+	if err := rig.d.PollSeries(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rig.d.EventsPerDay = func(s string) (float64, bool) { return 24, s == "C" }
+	if got := rig.d.Watched(); fmt.Sprint(got) != "[A C]" {
+		t.Errorf("watched %v, want [A C]", got)
 	}
 }

@@ -93,6 +93,7 @@ func main() {
 		log.Fatal(err)
 	}
 	tracker.NewQuotes = newQuotes
+	discovery.EventsPerDay = tracker.EventsPerDay // ranks new series under max_new_series
 	recorder := opens.NewRecorder(dir, m, log.Printf)
 	capturer := &opens.Capturer{
 		URL:      kalshiURL,

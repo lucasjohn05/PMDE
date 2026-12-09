@@ -435,6 +435,16 @@ func (t *Tracker) Single(series string) bool {
 	return ok && p.From != "" && p.EventsPerDay >= SingleAlertEventsPerDay
 }
 
+// EventsPerDay is series' events a day from its latest profile; ok is
+// false without a profile that tells. For Discovery.Watched. Safe for
+// concurrent use.
+func (t *Tracker) EventsPerDay(series string) (float64, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	p, ok := t.profiles[series]
+	return p.EventsPerDay, ok && p.From != ""
+}
+
 // Load reads back the profiles and follow-ups already taken.
 func (t *Tracker) Load() error {
 	t.mu.Lock()
