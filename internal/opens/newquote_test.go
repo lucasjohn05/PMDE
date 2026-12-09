@@ -3,6 +3,7 @@ package opens
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,6 +114,7 @@ func TestCaptureRaisesNewSeriesAlert(t *testing.T) {
 		rig.c.NewSeries = func(s string) (NewSeriesRecord, bool) {
 			return NewSeriesRecord{T: detected.UnixMilli(), Ticker: s, Title: "A new series"}, s == "NEW"
 		}
+		rig.c.LateQuotes = func(NewSeriesRecord, string, time.Time) { t.Error("quoted in the window, but handed to the late checks") }
 	})
 	open = time.Now().Add(600 * time.Millisecond)
 	rig.c.Schedule.Update("NEW", []kalshi.Market{
@@ -150,5 +152,51 @@ func TestCaptureRaisesNewSeriesAlert(t *testing.T) {
 	rig.mu.Unlock()
 	if !logged {
 		t.Errorf("no log line: %q", rig.logs)
+	}
+}
+
+// A new series' capture that ends without a qualifying quote (stubs
+// only) hands its event to the late-quote checks, once.
+func TestCaptureHandsUnquotedNewSeriesToLateChecks(t *testing.T) {
+	var open time.Time
+	v := &wsVenue{script: func(conn *websocket.Conn, tickers []string) {
+		for i, tk := range tickers {
+			wsSend(conn, wsSnap(i+1, tk))
+		}
+		time.Sleep(time.Until(open.Add(20 * time.Millisecond)))
+		wsSend(conn, wsDelta(len(tickers)+1, "NEW-E1-T1", "yes", "0.0100", "500.00"))
+		wsSend(conn, wsDelta(len(tickers)+2, "NEW-E1-T1", "no", "0.0100", "500.00"))
+	}}
+	type handed struct {
+		series, event string
+		open          time.Time
+	}
+	var mu sync.Mutex
+	var got []handed
+	rig := startCapturer(t, v, captureConfig(300*time.Millisecond, 300*time.Millisecond, 1), func(rig *captureRig) {
+		rig.c.NewQuotes = &NewSeriesQuotes{Dir: rig.dir, For: 14 * 24 * time.Hour, Metrics: rig.m}
+		rig.c.NewSeries = func(s string) (NewSeriesRecord, bool) {
+			return NewSeriesRecord{T: time.Now().UnixMilli(), Ticker: s}, s == "NEW"
+		}
+		rig.c.LateQuotes = func(s NewSeriesRecord, event string, o time.Time) {
+			mu.Lock()
+			got = append(got, handed{s.Ticker, event, o})
+			mu.Unlock()
+		}
+	})
+	open = time.Now().Add(600 * time.Millisecond).Truncate(time.Second)
+	if time.Until(open) < 400*time.Millisecond {
+		open = open.Add(time.Second)
+	}
+	rig.c.Schedule.Update("NEW", []kalshi.Market{
+		{Ticker: "NEW-E1-T1", Event: "NEW-E1", Open: open},
+		{Ticker: "NEW-E1-T2", Event: "NEW-E1", Open: open},
+	})
+	waitFor(t, 10*time.Second, "the capture to finish", func() bool { return len(rig.captures(t)) == 2 })
+	rig.stop()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0].series != "NEW" || got[0].event != "NEW-E1" || !got[0].open.Equal(open) {
+		t.Errorf("handed to the late checks: %+v (open %v)", got, open)
 	}
 }

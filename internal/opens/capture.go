@@ -364,6 +364,11 @@ type Capturer struct {
 	NewSeries func(series string) (NewSeriesRecord, bool)
 	NewQuotes *NewSeriesQuotes
 
+	// LateQuotes is handed each new-series event whose capture ended
+	// without the series' first quote, for the Tracker's REST checks
+	// after the window (Tracker.WatchLate). Nil: none.
+	LateQuotes func(s NewSeriesRecord, event string, open time.Time)
+
 	// tick is a test hook overriding captureTick. A capture starts at the
 	// first tick within Lead of its open, so the time it has to sync
 	// before the open is between Lead - tick and Lead: tests with a
@@ -539,6 +544,9 @@ func (c *Capturer) capture(ctx context.Context, e EventOpening) {
 	if incomplete > 0 {
 		c.logf("opens: %s: %d of %d rung(s) captured incompletely (book not synced before the open, or lost during the window)",
 			e.Event, incomplete, len(e.Rungs))
+	}
+	if newSeries != nil && !raised && c.LateQuotes != nil && c.NewQuotes.Want(newSeries.Ticker) {
+		c.LateQuotes(*newSeries, e.Event, e.First())
 	}
 	if raised {
 		var qs []RungQuote

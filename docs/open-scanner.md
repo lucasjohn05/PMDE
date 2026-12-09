@@ -114,7 +114,23 @@ The check runs live in the capture: for a new series still waiting for
 its quote, each rung's full book is rebuilt from the events and held to
 the rule after every one. Only captured opens are seen, so a new series
 with more events opening at once than `max_concurrent` allows can be
-missed. The gauge stays exposed until the series is past its 14 days,
+missed.
+
+**Late quotes** (2026-12-09). A maker that quotes minutes after the
+open is not seen by a 60 s capture. When a new series' capture ends
+without its first quote, the event is handed to the tracker
+(`Tracker.WatchLate`), which looks at the event's top of book over REST
+(`/markets?event_ticker=`, one call per check on its 1 req/s client) at
+**+5m, +15m and +1h** after the open (`LateQuoteChecks`). The first
+check whose best market meets the quote rule (the narrowest spread,
+then the larger smaller side) is recorded as the series' first quote,
+with `late: true` and `source` (`rest+15m`); the log line, the single
+alert and the digest treat it like any other, and the digest marks it
+`(late, rest+15m, +16 min after open)`. Its time is when the check saw
+it, not when it was posted, and a REST top of book is one level, so its
+size is the best price's only. A check that fell behind is folded into
+the latest one due; a series quoted meanwhile is dropped. Pending checks
+are held in memory, so a restart drops them (at most an hour's worth). The gauge stays exposed until the series is past its 14 days,
 across restarts (the file is read back at startup), so the alert fires
 once.
 
@@ -521,7 +537,7 @@ nothing the open capture, backfill or reports read.
 |---|---|---|
 | `series/<YYYY-MM-DD>.jsonl` | scan, `series` | Kalshi's whole series list, once per UTC day (about 16,000 series, 4MB), with each series' frequency, `fee_type` and `fee_multiplier`. |
 | `new_series.jsonl` | scan | One line per series that was in no earlier snapshot. |
-| `new_series_quotes.jsonl` | scan | A new series' first qualifying quote, one line per series (with its event since 2026-12-09). |
+| `new_series_quotes.jsonl` | scan | A new series' first qualifying quote, one line per series (with its event since 2026-12-09; `late` and `source` when a REST check after the window found it). |
 | `new_series_profiles.jsonl` | scan | New-series profiles: events a day and week, strikes per event, settlement sources and rules. Last line per series is current. |
 | `new_series_openings.jsonl` | scan | The opening in which a new series was first quoted: each rung's first quote and the mechanical verdict. |
 | `new_series_followups.jsonl` | scan | +5m, +1h and +24h books of a new series' first-quoted event. |

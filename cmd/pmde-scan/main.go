@@ -106,6 +106,8 @@ func main() {
 		Logf:     log.Printf,
 
 		NewSeries: discovery.NewSeries,
+		// a new-series event's capture without its first quote is checked again over REST
+		LateQuotes: tracker.WatchLate,
 		NewQuotes: newQuotes,
 	}
 	log.Printf("scanning %d allowlisted series (new series: %v); subscribing %v before each open, recording %v after, at most %d at once; quote rule %v; storing to %s",

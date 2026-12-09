@@ -30,6 +30,13 @@ type NewSeriesQuote struct {
 	Ask        int    `json:"ask"`    // bps
 	BidSz      int64  `json:"bid_sz"` // hundredths of a contract
 	AskSz      int64  `json:"ask_sz"`
+
+	// Late marks a quote found after the capture window, by the
+	// Tracker's REST check of the event's top of book; T is then when it
+	// was seen, not when it was posted. Source is the check
+	// ("rest+15m"); empty for a quote seen live in the capture.
+	Late   bool   `json:"late,omitempty"`
+	Source string `json:"source,omitempty"`
 }
 
 // NewSeriesQuotes records the first time a series detected within its
@@ -125,10 +132,14 @@ func (n *NewSeriesQuotes) Quoted(q NewSeriesQuote, now time.Time) bool {
 		n.Metrics.SetNewSeriesQuoted(q.metric())
 	}
 	if n.Logf != nil {
-		n.Logf("opens: NEW SERIES QUOTED %s (%s, first seen %s): %s bid %s x %s, ask %s x %s contracts, spread %d bps, %+.1fs after its open",
+		late := ""
+		if q.Late {
+			late = " (late: " + q.Source + ")"
+		}
+		n.Logf("opens: NEW SERIES QUOTED %s (%s, first seen %s): %s bid %s x %s, ask %s x %s contracts, spread %d bps, %+.1fs after its open%s",
 			q.Series, q.Title, time.UnixMilli(q.DetectedMs).UTC().Format(time.RFC3339), q.Market,
 			cents(q.Bid), centi(q.BidSz), cents(q.Ask), centi(q.AskSz), q.Ask-q.Bid,
-			float64(q.T-q.OpenMs)/1000)
+			float64(q.T-q.OpenMs)/1000, late)
 	}
 	return true
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -242,5 +243,110 @@ func TestTracker(t *testing.T) {
 	tr.Step(ctx)
 	if n := testutil.CollectAndCount(reg, "opens_new_series_digest"); n != 0 {
 		t.Errorf("digest still shown after %v: %d", digestShown, n)
+	}
+}
+
+func TestLateQuote(t *testing.T) {
+	rule := DefaultQuoteRule()
+	s := NewSeriesRecord{T: 1, Ticker: "KXNEW", Title: "New"}
+	open := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	at := open.Add(15 * time.Minute)
+	ms := []kalshi.Market{
+		{Ticker: "KXNEW-1-A", YesBid: 100, YesAsk: 9900, YesBidSz: 50000, YesAskSz: 50000}, // 1c/99c stub
+		{Ticker: "KXNEW-1-B", YesBid: 4000, YesAsk: 4800, YesBidSz: 2000, YesAskSz: 2000},  // 8c
+		{Ticker: "KXNEW-1-C", YesBid: 4000, YesAsk: 4600, YesBidSz: 2000, YesAskSz: 500},   // 6c, but 5 contracts
+		{Ticker: "KXNEW-1-D", YesBid: 3000, YesAsk: 3600, YesBidSz: 1500, YesAskSz: 1000},  // 6c, 10 contracts
+	}
+	q, ok := LateQuote(s, "KXNEW-1", open, ms, rule, at, "rest+15m")
+	if !ok || q.Market != "KXNEW-1-D" || !q.Late || q.Source != "rest+15m" || q.T != at.UnixMilli() ||
+		q.OpenMs != open.UnixMilli() || q.Event != "KXNEW-1" || q.DetectedMs != 1 {
+		t.Errorf("late quote %+v %v", q, ok)
+	}
+	if _, ok := LateQuote(s, "KXNEW-1", open, ms[:1], rule, at, "rest+5m"); ok {
+		t.Error("a stub book is not a quote")
+	}
+}
+
+// An event handed over by a capture is checked at +5m (nothing), then
+// +15m (a quote): it is recorded as the series' first quote, late, and
+// not checked again.
+func TestTrackerLateQuotes(t *testing.T) {
+	dir := t.TempDir()
+	open := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	clock := open.Add(time.Minute)
+	var mu sync.Mutex
+	calls := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ev := r.URL.Query().Get("event_ticker")
+		mu.Lock()
+		calls[ev]++
+		mu.Unlock()
+		book := ""
+		if ev == "KXLATE-1" && !clock.Before(open.Add(15*time.Minute)) {
+			book = `,"yes_bid_dollars":"0.4200","yes_bid_size_fp":"30.00","yes_ask_dollars":"0.4800","yes_ask_size_fp":"25.00"`
+		}
+		fmt.Fprintf(w, `{"markets":[{"ticker":"%s-A","event_ticker":%q,"open_time":"2026-12-09T09:00:00Z"%s}]}`, ev, ev, book)
+	}))
+	defer srv.Close()
+	m := metrics.NewOpens(prometheus.NewRegistry())
+	tr := &Tracker{REST: &kalshi.REST{Base: srv.URL, Interval: time.Nanosecond}, Dir: dir, Cfg: DefaultConfig(), Metrics: m,
+		Now: func() time.Time { return clock }, Recent: func() []NewSeriesRecord { return nil }}
+	nq := &NewSeriesQuotes{Dir: dir, For: 14 * 24 * time.Hour, Metrics: m}
+	tr.NewQuotes = nq
+	ctx := context.Background()
+	rec := NewSeriesRecord{T: open.Add(-time.Hour).UnixMilli(), Ticker: "KXLATE", Title: "Late"}
+	tr.WatchLate(rec, "KXLATE-1", open)
+	tr.WatchLate(rec, "KXLATE-1", open) // once per event
+	// A series quoted meanwhile is dropped without a call.
+	tr.WatchLate(NewSeriesRecord{Ticker: "KXDONE"}, "KXDONE-1", open)
+	nq.Quoted(NewSeriesQuote{T: open.UnixMilli(), Series: "KXDONE", Market: "KXDONE-0-A", DetectedMs: open.UnixMilli()}, open)
+
+	tr.Step(ctx) // +1m: nothing due
+	for _, step := range []time.Duration{5 * time.Minute, 16 * time.Minute, 2 * time.Hour} {
+		clock = open.Add(step)
+		tr.Step(ctx)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// KXLATE-1: the +5m and +15m checks, then the late quote's own +5m
+	// and +1h follow-ups (taken at the 2 h step).
+	if calls["KXLATE-1"] != 4 || calls["KXDONE-1"] != 0 {
+		t.Errorf("REST calls %v, want 4 for KXLATE-1 and none for KXDONE-1", calls)
+	}
+	if len(tr.late) != 0 {
+		t.Errorf("still pending: %v", tr.late)
+	}
+	qs, err := storage.ReadJSONL[NewSeriesQuote](filepath.Join(dir, newQuotesFile))
+	if err != nil || len(qs) != 2 {
+		t.Fatalf("quotes %+v %v", qs, err)
+	}
+	q := qs[1]
+	if q.Series != "KXLATE" || !q.Late || q.Source != "rest+15m" || q.Market != "KXLATE-1-A" || q.Bid != 4200 || q.Ask != 4800 ||
+		q.T != open.Add(16*time.Minute).UnixMilli() || q.OpenMs != open.UnixMilli() {
+		t.Errorf("late quote %+v", q)
+	}
+	if note := lateNote(q); note != " (late, rest+15m, +16 min after open)" {
+		t.Errorf("digest note %q", note)
+	}
+}
+
+// A check fallen far behind is folded into the latest one due: one call.
+func TestTrackerLateQuotesCatchUp(t *testing.T) {
+	open := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		fmt.Fprint(w, `{"markets":[]}`)
+	}))
+	defer srv.Close()
+	m := metrics.NewOpens(prometheus.NewRegistry())
+	tr := &Tracker{REST: &kalshi.REST{Base: srv.URL, Interval: time.Nanosecond}, Dir: t.TempDir(), Cfg: DefaultConfig(), Metrics: m,
+		Now: func() time.Time { return open.Add(3 * time.Hour) }, Recent: func() []NewSeriesRecord { return nil }}
+	tr.NewQuotes = &NewSeriesQuotes{Dir: tr.Dir, For: 14 * 24 * time.Hour, Metrics: m}
+	tr.WatchLate(NewSeriesRecord{Ticker: "KXSLOW"}, "KXSLOW-1", open)
+	tr.Step(context.Background())
+	tr.Step(context.Background())
+	if calls != 1 || len(tr.late) != 0 {
+		t.Errorf("%d calls, %d pending; want 1 and 0", calls, len(tr.late))
 	}
 }

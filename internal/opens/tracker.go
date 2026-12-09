@@ -67,6 +67,26 @@ var FollowUpOffsets = []struct {
 	D    time.Duration
 }{{"5m", 5 * time.Minute}, {"1h", time.Hour}, {"24h", 24 * time.Hour}}
 
+// LateQuoteChecks are when, after a new-series event's open, the
+// Tracker looks at its top of book again if the capture window (60 s by
+// default) ended without the series' first quote: some makers quote
+// minutes in (the hourly temperature series: a median of 7-8 minutes in
+// Nov-Dec 2026). One REST call per event per check; the first that
+// meets the quote rule is recorded as the series' first quote, late.
+// Checks are held in memory: a restart drops the pending ones.
+var LateQuoteChecks = []struct {
+	Name string
+	D    time.Duration
+}{{"5m", 5 * time.Minute}, {"15m", 15 * time.Minute}, {"1h", time.Hour}}
+
+// lateCheck is one event waiting for its late-quote checks.
+type lateCheck struct {
+	s     NewSeriesRecord
+	event string
+	open  time.Time
+	next  int // index into LateQuoteChecks
+}
+
 // paidSourceHosts are settlement-source hosts whose data is not free to
 // read. A guess, kept short: a source on another host with a URL counts
 // as public.
@@ -408,6 +428,8 @@ type Tracker struct {
 	followUps map[string]bool             // series|offset done
 	shownAt   time.Time                   // when the exposed digest was written
 
+	late map[string]*lateCheck // event -> pending late-quote checks
+
 	snapDay string                               // the series snapshot sources was read from
 	sources map[string][]kalshi.SettlementSource // by series, from that snapshot
 }
@@ -433,6 +455,93 @@ func (t *Tracker) Single(series string) bool {
 	defer t.mu.Unlock()
 	p, ok := t.profiles[series]
 	return ok && p.From != "" && p.EventsPerDay >= SingleAlertEventsPerDay
+}
+
+// WatchLate queues an event whose capture ended without its series'
+// first quote for the late-quote checks (LateQuoteChecks). Safe for
+// concurrent use (captures call it).
+func (t *Tracker) WatchLate(s NewSeriesRecord, event string, open time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.late == nil {
+		t.late = map[string]*lateCheck{}
+	}
+	if _, ok := t.late[event]; !ok {
+		t.late[event] = &lateCheck{s: s, event: event, open: open}
+	}
+}
+
+// lateQuotes takes the due late-quote checks. A check fallen behind
+// (the tracker was busy) is folded into the latest one due.
+func (t *Tracker) lateQuotes(ctx context.Context) {
+	now := t.now()
+	t.mu.Lock()
+	var due []*lateCheck
+	for _, c := range t.late {
+		if !now.Before(c.open.Add(LateQuoteChecks[c.next].D)) {
+			due = append(due, c)
+		}
+	}
+	t.mu.Unlock()
+	slices.SortFunc(due, func(a, b *lateCheck) int { return cmp.Or(a.open.Compare(b.open), cmp.Compare(a.event, b.event)) })
+	for _, c := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		if t.NewQuotes != nil && !t.NewQuotes.Want(c.s.Ticker) {
+			t.dropLate(c.event) // quoted meanwhile, by another event's capture or check
+			continue
+		}
+		for c.next+1 < len(LateQuoteChecks) && !now.Before(c.open.Add(LateQuoteChecks[c.next+1].D)) {
+			c.next++
+		}
+		name := LateQuoteChecks[c.next].Name
+		ms, err := t.REST.Markets(ctx, kalshi.MarketsQuery{Event: c.event})
+		if err != nil {
+			if ctx.Err() == nil {
+				t.logf("opens: late-quote check %s +%s: %v", c.event, name, err)
+			}
+			return // the next Step retries
+		}
+		if q, ok := LateQuote(c.s, c.event, c.open, ms, t.Cfg.Quote, t.now(), "rest+"+name); ok && t.NewQuotes != nil {
+			t.NewQuotes.Quoted(q, t.now())
+			t.dropLate(c.event)
+			continue
+		}
+		c.next++
+		if c.next == len(LateQuoteChecks) {
+			t.dropLate(c.event)
+		}
+	}
+}
+
+func (t *Tracker) dropLate(event string) {
+	t.mu.Lock()
+	delete(t.late, event)
+	t.mu.Unlock()
+}
+
+// LateQuote is the best quote under rule among an event's markets' top
+// of book (the narrowest spread, then the larger smaller side, then
+// ticker), as the series' first quote seen late at t by source.
+func LateQuote(s NewSeriesRecord, event string, open time.Time, ms []kalshi.Market, rule QuoteRule, t time.Time, source string) (NewSeriesQuote, bool) {
+	var best *kalshi.Market
+	for i := range ms {
+		m := &ms[i]
+		if !rule.Meets(m.YesBid, m.YesAsk, m.YesBidSz, m.YesAskSz) {
+			continue
+		}
+		if best == nil || cmp.Or(cmp.Compare(m.YesAsk-m.YesBid, best.YesAsk-best.YesBid),
+			cmp.Compare(min(best.YesBidSz, best.YesAskSz), min(m.YesBidSz, m.YesAskSz)), cmp.Compare(m.Ticker, best.Ticker)) < 0 {
+			best = m
+		}
+	}
+	if best == nil {
+		return NewSeriesQuote{}, false
+	}
+	return NewSeriesQuote{T: t.UnixMilli(), Series: s.Ticker, Title: s.Title, DetectedMs: s.T, Market: best.Ticker,
+		Event: event, OpenMs: open.UnixMilli(), Bid: best.YesBid, Ask: best.YesAsk, BidSz: best.YesBidSz, AskSz: best.YesAskSz,
+		Late: true, Source: source}, true
 }
 
 // EventsPerDay is series' events a day from its latest profile; ok is
@@ -506,6 +615,7 @@ func (t *Tracker) Step(ctx context.Context) {
 			t.profile(ctx, s, "sources") // profiled before its sources were known
 		}
 	}
+	t.lateQuotes(ctx)
 	quotes, err := readOptional[NewSeriesQuote](filepath.Join(t.Dir, newQuotesFile))
 	if err != nil {
 		t.logf("opens: tracker: %v", err)
@@ -733,7 +843,7 @@ func (t *Tracker) digestRows(quotes []NewSeriesQuote, from, to time.Time) ([]Dig
 func digestEntry(rank int, r DigestRow) metrics.DigestEntry {
 	e := metrics.DigestEntry{Rank: rank, Series: r.Quote.Series, Title: r.Quote.Title, EventsPerDay: "unknown",
 		Spread1h: "not taken", Mechanical: r.Mechanical, PublicSource: "unknown",
-		FirstQuote: fmt.Sprintf("%s %s/%s", r.Quote.Market, cents(r.Quote.Bid), cents(r.Quote.Ask))}
+		FirstQuote: fmt.Sprintf("%s %s/%s%s", r.Quote.Market, cents(r.Quote.Bid), cents(r.Quote.Ask), lateNote(r.Quote))}
 	if r.Profile != nil {
 		if r.Profile.From != "" {
 			e.EventsPerDay = perDay(r.Profile.EventsPerDay)
@@ -744,6 +854,14 @@ func digestEntry(rank int, r DigestRow) metrics.DigestEntry {
 		e.Spread1h = spreadText(f)
 	}
 	return e
+}
+
+// lateNote marks a first quote found after the capture window.
+func lateNote(q NewSeriesQuote) string {
+	if !q.Late {
+		return ""
+	}
+	return fmt.Sprintf(" (late, %s, %+.0f min after open)", q.Source, float64(q.T-q.OpenMs)/60000)
 }
 
 func perDay(x float64) string {
@@ -796,9 +914,9 @@ func DigestMarkdown(day string, rows []DigestRow, rule QuoteRule) string {
 			}
 			return ""
 		}
-		p("| %d | %s | %s | %s | %s | %s %s x %s / %s x %s | %s | %s | %s | %s | %s |\n", i+1, r.Quote.Series,
+		p("| %d | %s | %s | %s | %s | %s %s x %s / %s x %s%s | %s | %s | %s | %s | %s |\n", i+1, r.Quote.Series,
 			strings.ReplaceAll(r.Quote.Title, "|", "/"), e.EventsPerDay, strikes, r.Quote.Market,
-			cents(r.Quote.Bid), centi(r.Quote.BidSz), cents(r.Quote.Ask), centi(r.Quote.AskSz),
+			cents(r.Quote.Bid), centi(r.Quote.BidSz), cents(r.Quote.Ask), centi(r.Quote.AskSz), lateNote(r.Quote),
 			col("5m"), col("1h"), col("24h"), r.Mechanical, e.PublicSource)
 	}
 	p("\n## Detail\n")
