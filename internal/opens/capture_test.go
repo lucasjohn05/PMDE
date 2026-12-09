@@ -139,6 +139,12 @@ func startCapturer(t *testing.T, v *wsVenue, cfg Config, setup ...func(*captureR
 	rig.c = &Capturer{
 		URL: "ws" + strings.TrimPrefix(srv.URL, "http"), Cfg: cfg, Schedule: NewSchedule(),
 		Recorder: recorder, Dir: rig.dir, Metrics: m, Logf: logf,
+		// With the production tick (250 ms), a market opening 350 ms
+		// after the rig starts came due at the first tick, 100 ms before
+		// its open: too little to dial and sync on a busy machine, and
+		// the capture was (rightly) incomplete. A 10 ms tick gives the
+		// tests' 300 ms Lead at least 290 ms.
+		tick: 10 * time.Millisecond,
 	}
 	for _, f := range setup {
 		f(rig)

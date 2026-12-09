@@ -1,6 +1,7 @@
 package opens
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"path/filepath"
@@ -363,6 +364,12 @@ type Capturer struct {
 	NewSeries func(series string) (NewSeriesRecord, bool)
 	NewQuotes *NewSeriesQuotes
 
+	// tick is a test hook overriding captureTick. A capture starts at the
+	// first tick within Lead of its open, so the time it has to sync
+	// before the open is between Lead - tick and Lead: tests with a
+	// Lead of a few hundred ms need a much shorter tick than 250 ms.
+	tick time.Duration
+
 	mu sync.Mutex // serializes appends to captures.jsonl
 }
 
@@ -385,7 +392,7 @@ func (c *Capturer) Run(ctx context.Context) {
 	slots := make(chan struct{}, c.Cfg.MaxConcurrent)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	ticker := time.NewTicker(captureTick)
+	ticker := time.NewTicker(cmp.Or(c.tick, captureTick))
 	defer ticker.Stop()
 	for {
 		select {
