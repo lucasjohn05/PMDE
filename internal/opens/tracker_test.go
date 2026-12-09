@@ -165,6 +165,11 @@ func TestTracker(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	// KXHOURLY's record predates settlement sources: they come from the snapshot.
+	if err := storage.WriteJSONL(filepath.Join(dir, seriesDir, "2026-12-09.jsonl"), []kalshi.Series{
+		{Ticker: "KXHOURLY", SettlementSources: []kalshi.SettlementSource{{Name: "Kalshi", URL: "https://kalshi.com/"}}}}); err != nil {
+		t.Fatal(err)
+	}
 	recent := []NewSeriesRecord{
 		{T: now.Add(-3 * time.Hour).UnixMilli(), Ticker: "KXHOURLY", Title: "Hourly", Frequency: "hourly"},
 		{T: now.Add(-3 * time.Hour).UnixMilli(), Ticker: "KXWEEKLY", Title: "Weekly", Frequency: "weekly",
@@ -225,7 +230,7 @@ func TestTracker(t *testing.T) {
 	if hourly < 0 || weekly < hourly {
 		t.Errorf("digest:\n%s", s)
 	}
-	for _, want := range []string{"| 24 | 1 |", "| 18c |", "| 0.14 |", "| 3c |", "public: yes", "Rules: Hourly rule."} {
+	for _, want := range []string{"Kalshi (https://kalshi.com/); public: no", "| 24 | 1 |", "| 18c |", "| 0.14 |", "| 3c |", "public: yes", "Rules: Hourly rule."} {
 		if !strings.Contains(s, want) {
 			t.Errorf("digest lacks %q:\n%s", want, s)
 		}

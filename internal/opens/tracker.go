@@ -407,6 +407,9 @@ type Tracker struct {
 	profiles  map[string]NewSeriesProfile // latest per series
 	followUps map[string]bool             // series|offset done
 	shownAt   time.Time                   // when the exposed digest was written
+
+	snapDay string                               // the series snapshot sources was read from
+	sources map[string][]kalshi.SettlementSource // by series, from that snapshot
 }
 
 func (t *Tracker) now() time.Time {
@@ -484,10 +487,13 @@ func (t *Tracker) Step(ctx context.Context) {
 			return
 		}
 		t.mu.Lock()
-		_, has := t.profiles[s.Ticker]
+		p, has := t.profiles[s.Ticker]
 		t.mu.Unlock()
-		if !has {
+		switch {
+		case !has:
 			t.profile(ctx, s, "detected")
+		case len(p.Sources) == 0 && len(s.SettlementSources) == 0 && len(t.snapshotSources(s.Ticker)) > 0:
+			t.profile(ctx, s, "sources") // profiled before its sources were known
 		}
 	}
 	quotes, err := readOptional[NewSeriesQuote](filepath.Join(t.Dir, newQuotesFile))
@@ -507,6 +513,11 @@ func (t *Tracker) Step(ctx context.Context) {
 }
 
 func (t *Tracker) profile(ctx context.Context, s NewSeriesRecord, why string) {
+	if len(s.SettlementSources) == 0 {
+		// Records from before settlement sources were kept: the latest
+		// series snapshot has them.
+		s.SettlementSources = t.snapshotSources(s.Ticker)
+	}
 	var markets []kalshi.Market
 	for _, status := range []string{"open", "unopened"} {
 		ms, err := t.REST.Markets(ctx, kalshi.MarketsQuery{Series: s.Ticker, Status: status})
@@ -529,6 +540,30 @@ func (t *Tracker) profile(ctx context.Context, s NewSeriesRecord, why string) {
 	if t.NewQuotes != nil && t.Single(s.Ticker) {
 		t.NewQuotes.Promote(s.Ticker, t.now())
 	}
+}
+
+// snapshotSources is series' settlement sources in the latest series
+// snapshot (read once per snapshot day), or nil.
+func (t *Tracker) snapshotSources(series string) []kalshi.SettlementSource {
+	path, day, err := LatestSnapshot(t.Dir)
+	if err != nil || path == "" {
+		return nil
+	}
+	if day != t.snapDay {
+		snap, err := storage.ReadJSONL[kalshi.Series](path)
+		if err != nil {
+			t.logf("opens: tracker: %v", err)
+			return nil
+		}
+		t.sources = map[string][]kalshi.SettlementSource{}
+		for _, s := range snap {
+			if len(s.SettlementSources) > 0 {
+				t.sources[s.Ticker] = s.SettlementSources
+			}
+		}
+		t.snapDay = day
+	}
+	return t.sources[series]
 }
 
 // followUp takes q's due follow-ups.
