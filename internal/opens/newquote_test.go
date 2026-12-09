@@ -132,6 +132,16 @@ func TestCaptureRaisesNewSeriesAlert(t *testing.T) {
 	if g := quotedGauges(t, rig.reg); len(g) != 1 || g[0]["market"] != "NEW-E1-T2" {
 		t.Errorf("gauges %v", g)
 	}
+	// The opening's shape: both rungs' first quotes (T1's after its stub),
+	// equal sizes, but spreads of 8c and 6c: not mechanical.
+	ops, err := storage.ReadJSONL[NewSeriesOpening](filepath.Join(rig.dir, newOpeningsFile))
+	if err != nil || len(ops) != 1 {
+		t.Fatalf("openings %+v, %v", ops, err)
+	}
+	if o := ops[0]; o.Series != "NEW" || o.Event != "NEW-E1" || o.Rungs != 2 || o.Quoted != 2 || o.Spread != 600 ||
+		o.SameSpread != 0.5 || o.EqualSizes != 1 || o.Mechanical != "no" || recs[0].Event != "NEW-E1" {
+		t.Errorf("opening %+v", o)
+	}
 	var logged bool
 	rig.mu.Lock()
 	for _, l := range rig.logs {

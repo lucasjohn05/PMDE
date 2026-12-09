@@ -425,12 +425,15 @@ type rungState struct {
 	trusted          bool
 	syncedBeforeOpen bool
 	book             *quoteBook // the full book, kept only while a new-series quote is watched for
+	first            *RungQuote // a watched new series: this rung's first qualifying quote
 }
 
-// watchNewSeries applies rec to the rung's full book and, if the book is
-// trusted and meets the quote rule, raises the new-series alert. It
-// reports whether the series needs no more watching.
-func (c *Capturer) watchNewSeries(r *rungState, rec EventRecord, s NewSeriesRecord) (done bool) {
+// watchNewSeries applies rec to the rung's full book and, the first time
+// the book is trusted and meets the quote rule, records the rung's first
+// quote and offers it as the series' first (NewQuotes.Quoted, which
+// takes only the first). It reports whether this call recorded the
+// series' first quote.
+func (c *Capturer) watchNewSeries(r *rungState, rec EventRecord, s NewSeriesRecord) (raised bool) {
 	if r.book == nil {
 		r.book = newQuoteBook()
 	}
@@ -442,11 +445,12 @@ func (c *Capturer) watchNewSeries(r *rungState, rec EventRecord, s NewSeriesReco
 	if !ok || !c.Cfg.Quote.Meets(bid, ask, bidSz, askSz) {
 		return false
 	}
-	c.NewQuotes.Quoted(NewSeriesQuote{
+	r.first = &RungQuote{Market: rec.Market, T: eventMs(rec), Bid: bid, Ask: ask, BidSz: bidSz, AskSz: askSz}
+	r.book = nil // done with this rung
+	return c.NewQuotes.Quoted(NewSeriesQuote{
 		T: eventMs(rec), Series: s.Ticker, Title: s.Title, DetectedMs: s.T,
-		Market: rec.Market, OpenMs: rec.OpenMs, Bid: bid, Ask: ask, BidSz: bidSz, AskSz: askSz,
+		Market: rec.Market, Event: rec.Event, OpenMs: rec.OpenMs, Bid: bid, Ask: ask, BidSz: bidSz, AskSz: askSz,
 	}, c.now())
-	return true
 }
 
 // capture records the open of one event on one connection.
@@ -468,6 +472,7 @@ func (c *Capturer) capture(ctx context.Context, e EventOpening) {
 	// A new series still waiting for its first quote is watched: each
 	// rung's full book is kept and checked against the quote rule.
 	var newSeries *NewSeriesRecord
+	raised := false // this capture recorded the series' first quote
 	if c.NewSeries != nil && c.NewQuotes != nil {
 		if rec, ok := c.NewSeries(e.Series); ok && c.NewQuotes.Want(e.Series) {
 			newSeries = &rec
@@ -496,8 +501,11 @@ func (c *Capturer) capture(ctx context.Context, e EventOpening) {
 			}
 			r.rec.Events++
 			rec := eventRecord(r.o, ev)
-			if newSeries != nil && c.watchNewSeries(r, rec, *newSeries) {
-				newSeries = nil
+			// Once a rung of a new series is quoted, the event's other
+			// rungs are still watched to the end of the capture, for the
+			// opening's shape (NewSeriesOpening).
+			if newSeries != nil && r.first == nil && c.watchNewSeries(r, rec, *newSeries) {
+				raised = true
 			}
 			// ctx, not cctx: the events of the last instant of the
 			// window are still wanted.
@@ -524,5 +532,18 @@ func (c *Capturer) capture(ctx context.Context, e EventOpening) {
 	if incomplete > 0 {
 		c.logf("opens: %s: %d of %d rung(s) captured incompletely (book not synced before the open, or lost during the window)",
 			e.Event, incomplete, len(e.Rungs))
+	}
+	if raised {
+		var qs []RungQuote
+		for _, t := range tickers {
+			if q := rungs[t].first; q != nil {
+				qs = append(qs, *q)
+			}
+		}
+		o := AssessOpening(newSeries.Ticker, e.Event, len(tickers), qs, end)
+		if err := storage.AppendLine(filepath.Join(c.Dir, newOpeningsFile), o); err != nil {
+			c.logf("opens: %v", err)
+		}
+		c.logf("opens: new series %s opening: %d of %d rung(s) quoted, mechanical %s", o.Series, o.Quoted, o.Rungs, o.Mechanical)
 	}
 }

@@ -74,10 +74,25 @@ func main() {
 	if err := discovery.Load(); err != nil {
 		log.Fatal(err)
 	}
-	newQuotes := &opens.NewSeriesQuotes{Dir: dir, For: cfg.NewSeriesFor, Metrics: m, Logf: log.Printf}
+	// The tracker profiles new series, follows up their first quotes and
+	// writes the daily digest; its profiles decide which quoted series get
+	// the single alert, so it is loaded first.
+	tracker := &opens.Tracker{
+		REST:    &kalshi.REST{Base: *kalshiAPI, Interval: time.Second, Logf: log.Printf, OnResponse: m.RESTResponse},
+		Dir:     dir,
+		Cfg:     cfg,
+		Metrics: m,
+		Logf:    log.Printf,
+		Recent:  discovery.RecentNewSeries,
+	}
+	if err := tracker.Load(); err != nil {
+		log.Fatal(err)
+	}
+	newQuotes := &opens.NewSeriesQuotes{Dir: dir, For: cfg.NewSeriesFor, Metrics: m, Logf: log.Printf, Single: tracker.Single}
 	if err := newQuotes.Load(time.Now()); err != nil {
 		log.Fatal(err)
 	}
+	tracker.NewQuotes = newQuotes
 	recorder := opens.NewRecorder(dir, m, log.Printf)
 	capturer := &opens.Capturer{
 		URL:      kalshiURL,
@@ -122,6 +137,7 @@ func main() {
 	var wg sync.WaitGroup
 	wg.Go(func() { discovery.Run(ctx) })
 	wg.Go(func() { capturer.Run(ctx) })
+	wg.Go(func() { tracker.Run(ctx) })
 	if sessions != nil {
 		wg.Go(func() { sessions.Run(ctx) })
 	}

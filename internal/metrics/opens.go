@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -36,6 +37,7 @@ type Opens struct {
 	writerBlocked prometheus.Counter
 
 	newSeriesQuoted *prometheus.GaugeVec
+	newSeriesDigest *prometheus.GaugeVec
 
 	badMakerUntil *prometheus.GaugeVec
 	badMakerStat  *prometheus.GaugeVec
@@ -61,6 +63,16 @@ type NewSeriesQuote struct {
 }
 
 var newSeriesQuoteLabels = []string{"series", "title", "market", "bid", "ask", "bid_size", "ask_size", "spread_bps"}
+
+// DigestEntry is one series of the daily new-series digest, as
+// opens_new_series_digest's labels: the digest email shows them.
+type DigestEntry struct {
+	Rank                                  int
+	Series, Title, EventsPerDay, Spread1h string
+	Mechanical, PublicSource, FirstQuote  string
+}
+
+var digestLabels = []string{"rank", "series", "title", "events_per_day", "spread_1h", "mechanical", "public_source", "first_quote"}
 
 // NewOpens creates the open scanner's metrics and registers them on reg.
 func NewOpens(reg prometheus.Registerer) *Opens {
@@ -117,6 +129,10 @@ func NewOpens(reg prometheus.Registerer) *Opens {
 			Name: "opens_new_series_quoted",
 			Help: "A newly detected series got its first two-sided quote (under the quote rule) within its first new_series_days: the Unix time of the quote, labelled with the series, its title, the market and the quote. One series per new series quoted, kept until the series is no longer new.",
 		}, newSeriesQuoteLabels),
+		newSeriesDigest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "opens_new_series_digest",
+			Help: "The day's new-series digest: one series per new series first quoted in the digest's window, labelled with its rank and what it was ranked on; the value is the digest's Unix time. Shown for a few hours after the digest is written, for the digest email.",
+		}, digestLabels),
 		badMakerUntil: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "opens_bad_maker_alert_until_timestamp_seconds",
 			Help: "A bad-maker candidate from the last pmde-opens badmakers run: the Unix time until which its alert fires (a day before it may be notified again). thresholds is the rule it met.",
@@ -127,7 +143,7 @@ func NewOpens(reg prometheus.Registerer) *Opens {
 		}, []string{"series", "title", "thresholds", "stat"}),
 	}
 	reg.MustRegister(o.skipped, o.captures, o.markets, o.active, o.events, o.resyncs, o.scheduled,
-		o.watched, o.newSeries, o.rest, o.pollErrors, o.writerBlocked, o.newSeriesQuoted,
+		o.watched, o.newSeries, o.rest, o.pollErrors, o.writerBlocked, o.newSeriesQuoted, o.newSeriesDigest,
 		o.badMakerUntil, o.badMakerStat)
 	// Every series that can be alerted on exists from the start.
 	for _, r := range skipReasons {
@@ -244,6 +260,19 @@ func (o *Opens) SetNewSeriesQuoted(q NewSeriesQuote) {
 func (o *Opens) ForgetNewSeriesQuoted(series string) {
 	if o != nil {
 		o.newSeriesQuoted.DeletePartialMatch(prometheus.Labels{"series": series})
+	}
+}
+
+// SetDigest replaces the digest shown with es, written at at; nil
+// clears it.
+func (o *Opens) SetDigest(es []DigestEntry, at time.Time) {
+	if o == nil {
+		return
+	}
+	o.newSeriesDigest.Reset()
+	for _, e := range es {
+		o.newSeriesDigest.WithLabelValues(fmt.Sprintf("%02d", e.Rank), e.Series, e.Title, e.EventsPerDay, e.Spread1h,
+			e.Mechanical, e.PublicSource, e.FirstQuote).Set(float64(at.UnixMilli()) / 1000)
 	}
 }
 

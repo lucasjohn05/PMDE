@@ -1,0 +1,809 @@
+package opens
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lucasjohn05/pmde/internal/kalshi"
+	"github.com/lucasjohn05/pmde/internal/metrics"
+	"github.com/lucasjohn05/pmde/internal/storage"
+)
+
+// What the scanner learns about each new series besides its first
+// quote (docs/open-scanner.md, "New series: profile, opening, follow-ups
+// and the digest"). Files under the opens directory, all append-only;
+// the last line per series (and offset) is current.
+const (
+	newProfilesFile  = "new_series_profiles.jsonl"
+	newOpeningsFile  = "new_series_openings.jsonl"
+	newFollowUpsFile = "new_series_followups.jsonl"
+	digestDir        = "digest"
+)
+
+const (
+	// SingleAlertEventsPerDay: a new series listing at least this many
+	// events a day keeps the single (per-series) alert; every other
+	// quoted series is only in the daily digest.
+	SingleAlertEventsPerDay = 10
+
+	// DigestHourUTC is when the daily digest is written. It covers the
+	// series first quoted in the 24 hours ending digestLag before then,
+	// so each has its +1h follow-up.
+	DigestHourUTC = 14
+	digestLag     = time.Hour
+
+	// digestShown is how long the digest stays exposed as a metric, for
+	// the email rule to fire on.
+	digestShown = 3 * time.Hour
+
+	// trackerTick is how often the Tracker looks for work.
+	trackerTick = 30 * time.Second
+
+	// followUpGiveUp: a follow-up not taken within this of its due time
+	// (the scanner was down) is recorded as missed, not taken late.
+	followUpGiveUp = 6 * time.Hour
+
+	// Mechanical-opening thresholds: at least this share of the quoted
+	// rungs with equal sizes on both sides, and at the event's most
+	// common spread; all first quotes within mechanicalSpanMs.
+	mechanicalShare  = 0.8
+	mechanicalSpanMs = 1000
+)
+
+// FollowUpOffsets are when, after a new series' first quote, its event's
+// books are looked at again.
+var FollowUpOffsets = []struct {
+	Name string
+	D    time.Duration
+}{{"5m", 5 * time.Minute}, {"1h", time.Hour}, {"24h", 24 * time.Hour}}
+
+// paidSourceHosts are settlement-source hosts whose data is not free to
+// read. A guess, kept short: a source on another host with a URL counts
+// as public.
+var paidSourceHosts = []string{"bloomberg.com", "refinitiv.com", "lseg.com", "spglobal.com", "opisnet.com",
+	"opis.com", "argusmedia.com", "factset.com", "wsj.com", "ft.com"}
+
+// --- the opening's shape -----------------------------------------------
+
+// RungQuote is one rung's first qualifying quote in a capture.
+type RungQuote struct {
+	Market string `json:"market"`
+	T      int64  `json:"t"` // Unix ms
+	Bid    int    `json:"bid"`
+	Ask    int    `json:"ask"`
+	BidSz  int64  `json:"bid_sz"`
+	AskSz  int64  `json:"ask_sz"`
+}
+
+// NewSeriesOpening is one line of new_series_openings.jsonl: the shape
+// of the opening in which a new series was first quoted, from every
+// rung's first qualifying quote in that capture.
+type NewSeriesOpening struct {
+	T          int64       `json:"t"` // when the capture ended
+	Series     string      `json:"series"`
+	Event      string      `json:"event"`
+	Rungs      int         `json:"rungs"`  // in the capture
+	Quoted     int         `json:"quoted"` // rungs with a qualifying quote
+	Quotes     []RungQuote `json:"quotes"`
+	EqualSizes float64     `json:"equal_sizes"` // share of quoted rungs with bid size == ask size
+	SameSpread float64     `json:"same_spread"` // share at the most common spread
+	Spread     int         `json:"spread"`      // that spread, bps
+	PostSpanMs int64       `json:"post_span_ms"`
+	// Mechanical is "yes" when at least two rungs are quoted and all three
+	// signs hold (equal sizes, one spread, posted within a second), "no"
+	// when not, and "n/a" with a single quoted rung.
+	Mechanical string `json:"mechanical"`
+}
+
+// AssessOpening judges whether the first quotes qs of an event look
+// posted by a program.
+func AssessOpening(series, event string, rungs int, qs []RungQuote, t int64) NewSeriesOpening {
+	o := NewSeriesOpening{T: t, Series: series, Event: event, Rungs: rungs, Quoted: len(qs), Quotes: qs, Mechanical: "n/a"}
+	if len(qs) == 0 {
+		return o
+	}
+	equal, spreads := 0, map[int]int{}
+	lo, hi := qs[0].T, qs[0].T
+	for _, q := range qs {
+		if q.BidSz == q.AskSz {
+			equal++
+		}
+		spreads[q.Ask-q.Bid]++
+		lo, hi = min(lo, q.T), max(hi, q.T)
+	}
+	best := 0
+	for sp, n := range spreads {
+		if n > best || (n == best && sp < o.Spread) {
+			o.Spread, best = sp, n
+		}
+	}
+	n := float64(len(qs))
+	o.EqualSizes, o.SameSpread, o.PostSpanMs = float64(equal)/n, float64(best)/n, hi-lo
+	if len(qs) >= 2 {
+		o.Mechanical = "no"
+		if o.EqualSizes >= mechanicalShare && o.SameSpread >= mechanicalShare && o.PostSpanMs <= mechanicalSpanMs {
+			o.Mechanical = "yes"
+		}
+	}
+	return o
+}
+
+// --- the profile -----------------------------------------------------------
+
+// NewSeriesProfile is one line of new_series_profiles.jsonl: what a new
+// series' listing says about it, from its open and unopened markets.
+type NewSeriesProfile struct {
+	T         int64  `json:"t"`
+	Series    string `json:"series"`
+	Title     string `json:"title"`
+	Frequency string `json:"frequency"` // Kalshi's label
+	Why       string `json:"why"`       // detected, followup-5m, followup-24h
+
+	Events     int `json:"events"`      // events listed (open or unopened)
+	CloseTimes int `json:"close_times"` // distinct event close times among them
+
+	// EventsPerDay is from the listing when it holds at least two close
+	// times (events per close time, over the median gap between close
+	// times), else from Frequency; From says which ("listing",
+	// "frequency", or "" when neither tells).
+	EventsPerDay  float64 `json:"events_per_day"`
+	EventsPerWeek float64 `json:"events_per_week"`
+	From          string  `json:"from"`
+
+	StrikesPerEvent float64 `json:"strikes_per_event"` // median markets per event
+	MaxStrikes      int     `json:"max_strikes"`
+
+	Sources []kalshi.SettlementSource `json:"sources,omitempty"`
+	Rules   string                    `json:"rules,omitempty"` // rules_primary of one market
+	// PublicSource is "yes" if a settlement source has a URL off
+	// kalshi.com and off paidSourceHosts, "no" if the sources have only
+	// those, "unknown" if none is listed.
+	PublicSource string `json:"public_source"`
+}
+
+// frequencyPerDay is the events a day Kalshi's frequency label implies,
+// or 0 if it says nothing usable (one_off, custom).
+func frequencyPerDay(f string) float64 {
+	switch f {
+	case "fifteen_min":
+		return 96
+	case "hourly":
+		return 24
+	case "daily":
+		return 1
+	case "weekly":
+		return 1.0 / 7
+	case "monthly":
+		return 12.0 / 365
+	case "quarterly":
+		return 4.0 / 365
+	case "annual":
+		return 1.0 / 365
+	}
+	return 0
+}
+
+// Profile builds a series' profile from its listed markets.
+func Profile(s NewSeriesRecord, markets []kalshi.Market, t time.Time, why string) NewSeriesProfile {
+	p := NewSeriesProfile{T: t.UnixMilli(), Series: s.Ticker, Title: s.Title, Frequency: s.Frequency, Why: why,
+		Sources: s.SettlementSources, PublicSource: publicSource(s.SettlementSources)}
+	byEvent := map[string][]kalshi.Market{}
+	for _, m := range markets {
+		byEvent[cmp.Or(m.Event, m.Ticker)] = append(byEvent[cmp.Or(m.Event, m.Ticker)], m)
+		if p.Rules == "" {
+			p.Rules = m.Rules
+		}
+	}
+	p.Events = len(byEvent)
+	var strikes []float64
+	closes := map[int64]int{}
+	for _, ms := range byEvent {
+		strikes = append(strikes, float64(len(ms)))
+		p.MaxStrikes = max(p.MaxStrikes, len(ms))
+		var c time.Time
+		for _, m := range ms {
+			if m.Close.After(c) {
+				c = m.Close
+			}
+		}
+		if !c.IsZero() {
+			closes[c.UnixMilli()]++
+		}
+	}
+	p.StrikesPerEvent = median(strikes)
+	p.CloseTimes = len(closes)
+	if len(closes) >= 2 {
+		ts := make([]int64, 0, len(closes))
+		for c := range closes {
+			ts = append(ts, c)
+		}
+		slices.Sort(ts)
+		var gaps []float64
+		for i := 1; i < len(ts); i++ {
+			gaps = append(gaps, float64(ts[i]-ts[i-1])/float64(24*time.Hour/time.Millisecond))
+		}
+		if g := median(gaps); g > 0 {
+			p.EventsPerDay = float64(p.Events) / float64(len(closes)) / g
+			p.From = "listing"
+		}
+	}
+	if p.From == "" {
+		if f := frequencyPerDay(s.Frequency); f > 0 {
+			p.EventsPerDay, p.From = f, "frequency"
+		}
+	}
+	p.EventsPerWeek = p.EventsPerDay * 7
+	return p
+}
+
+func publicSource(ss []kalshi.SettlementSource) string {
+	if len(ss) == 0 {
+		return "unknown"
+	}
+	for _, s := range ss {
+		u, err := url.Parse(strings.TrimSpace(s.URL))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		host := strings.ToLower(strings.TrimPrefix(u.Hostname(), "www."))
+		if host == "kalshi.com" || strings.HasSuffix(host, ".kalshi.com") {
+			continue
+		}
+		paid := false
+		for _, h := range paidSourceHosts {
+			if host == h || strings.HasSuffix(host, "."+h) {
+				paid = true
+			}
+		}
+		if !paid {
+			return "yes"
+		}
+	}
+	return "no"
+}
+
+// --- follow-ups --------------------------------------------------------------
+
+// NewSeriesFollowUp is one line of new_series_followups.jsonl: the books
+// of a new series' first-quoted event at an offset after its first
+// quote, from Kalshi's market listing (top of book only).
+type NewSeriesFollowUp struct {
+	T      int64  `json:"t"` // when it was taken (or found missed)
+	Series string `json:"series"`
+	Event  string `json:"event"`
+	Market string `json:"market"` // the first-quoted market
+	Offset string `json:"offset"` // 5m, 1h, 24h
+	DueMs  int64  `json:"due_ms"`
+	Missed bool   `json:"missed,omitempty"` // not taken within followUpGiveUp of due
+
+	// The first-quoted market: best yes bid and ask (0 if none), sizes in
+	// hundredths, and the spread (-1 unless both sides are there).
+	Bid    int   `json:"bid"`
+	Ask    int   `json:"ask"`
+	BidSz  int64 `json:"bid_sz"`
+	AskSz  int64 `json:"ask_sz"`
+	Spread int   `json:"spread"`
+
+	// The event's markets: how many, how many two-sided, and the median
+	// spread of those (-1 if none).
+	Markets      int `json:"markets"`
+	TwoSided     int `json:"two_sided"`
+	MedianSpread int `json:"median_spread"`
+}
+
+// FollowUp summarizes an event's markets for the follow-up of q.
+func FollowUp(q NewSeriesQuote, event, offset string, due time.Time, ms []kalshi.Market, t time.Time) NewSeriesFollowUp {
+	f := NewSeriesFollowUp{T: t.UnixMilli(), Series: q.Series, Event: event, Market: q.Market, Offset: offset,
+		DueMs: due.UnixMilli(), Spread: -1, MedianSpread: -1, Markets: len(ms)}
+	var spreads []float64
+	for _, m := range ms {
+		two := m.YesBid > 0 && m.YesAsk > 0 && m.YesBid < m.YesAsk
+		if two {
+			f.TwoSided++
+			spreads = append(spreads, float64(m.YesAsk-m.YesBid))
+		}
+		if m.Ticker == q.Market {
+			f.Bid, f.Ask, f.BidSz, f.AskSz = m.YesBid, m.YesAsk, m.YesBidSz, m.YesAskSz
+			if two {
+				f.Spread = m.YesAsk - m.YesBid
+			}
+		}
+	}
+	if len(spreads) > 0 {
+		f.MedianSpread = int(math.Round(median(spreads)))
+	}
+	return f
+}
+
+// --- the digest -------------------------------------------------------------
+
+// DigestRow is one series of a digest, with what it is ranked on.
+type DigestRow struct {
+	Quote      NewSeriesQuote
+	Profile    *NewSeriesProfile
+	Opening    *NewSeriesOpening
+	FollowUps  map[string]NewSeriesFollowUp // by offset
+	WideAt1h   bool                         // the first-quoted market's spread at +1h is over the quote rule's, or one-sided
+	Mechanical string
+}
+
+// eventsTier buckets events a day for the ranking: 4 for 10 or more, 3
+// for 1 to 10, 2 for weekly to daily, 1 for less, 0 unknown.
+func eventsTier(p *NewSeriesProfile) int {
+	if p == nil || p.From == "" {
+		return 0
+	}
+	switch e := p.EventsPerDay; {
+	case e >= SingleAlertEventsPerDay:
+		return 4
+	case e >= 1:
+		return 3
+	case e >= 1.0/7:
+		return 2
+	default:
+		return 1
+	}
+}
+
+// RankDigest orders rows: events a day (by tier) first, then a spread
+// still wide an hour after the first quote, then a mechanical opening,
+// then a public settlement source, then events a day exactly, then the
+// series ticker.
+func RankDigest(rows []DigestRow) {
+	b := func(x bool) int {
+		if x {
+			return 1
+		}
+		return 0
+	}
+	epd := func(r DigestRow) float64 {
+		if r.Profile == nil {
+			return 0
+		}
+		return r.Profile.EventsPerDay
+	}
+	public := func(r DigestRow) bool { return r.Profile != nil && r.Profile.PublicSource == "yes" }
+	slices.SortStableFunc(rows, func(x, y DigestRow) int {
+		return cmp.Or(
+			cmp.Compare(eventsTier(y.Profile), eventsTier(x.Profile)),
+			cmp.Compare(b(y.WideAt1h), b(x.WideAt1h)),
+			cmp.Compare(b(y.Mechanical == "yes"), b(x.Mechanical == "yes")),
+			cmp.Compare(b(public(y)), b(public(x))),
+			cmp.Compare(epd(y), epd(x)),
+			cmp.Compare(x.Quote.Series, y.Quote.Series),
+		)
+	})
+}
+
+// --- the Tracker --------------------------------------------------------------
+
+// Tracker profiles every new series, takes the follow-ups of each new
+// series' first quote, and writes the daily digest. One goroutine (Run);
+// it reads the files the Discovery and the capture write, so it needs
+// nothing from them but RecentNewSeries.
+type Tracker struct {
+	REST      *kalshi.REST
+	Dir       string // <data-dir>/opens
+	Cfg       Config
+	Metrics   *metrics.Opens
+	Logf      func(format string, args ...any)
+	Now       func() time.Time // nil: time.Now
+	Recent    func() []NewSeriesRecord
+	NewQuotes *NewSeriesQuotes // promoted when a profile shows enough events a day
+
+	mu        sync.Mutex
+	loaded    bool
+	started   time.Time                   // Load: follow-ups missed before this are not recorded
+	profiles  map[string]NewSeriesProfile // latest per series
+	followUps map[string]bool             // series|offset done
+	shownAt   time.Time                   // when the exposed digest was written
+}
+
+func (t *Tracker) now() time.Time {
+	if t.Now != nil {
+		return t.Now()
+	}
+	return time.Now()
+}
+
+func (t *Tracker) logf(format string, args ...any) {
+	if t.Logf != nil {
+		t.Logf(format, args...)
+	}
+}
+
+// Single reports whether series gets the single alert: its latest
+// profile lists at least SingleAlertEventsPerDay events a day. Safe for
+// concurrent use (NewSeriesQuotes calls it from captures).
+func (t *Tracker) Single(series string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	p, ok := t.profiles[series]
+	return ok && p.From != "" && p.EventsPerDay >= SingleAlertEventsPerDay
+}
+
+// Load reads back the profiles and follow-ups already taken.
+func (t *Tracker) Load() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.profiles, t.followUps = map[string]NewSeriesProfile{}, map[string]bool{}
+	ps, err := readOptional[NewSeriesProfile](filepath.Join(t.Dir, newProfilesFile))
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		t.profiles[p.Series] = p
+	}
+	fs, err := readOptional[NewSeriesFollowUp](filepath.Join(t.Dir, newFollowUpsFile))
+	if err != nil {
+		return err
+	}
+	for _, f := range fs {
+		t.followUps[f.Series+"|"+f.Offset] = true
+	}
+	t.loaded = true
+	t.started = t.now()
+	return nil
+}
+
+// Run works until ctx is cancelled.
+func (t *Tracker) Run(ctx context.Context) {
+	tick := time.NewTicker(trackerTick)
+	defer tick.Stop()
+	for {
+		t.Step(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// Step does whatever is due: profiles of new series without one, due
+// follow-ups, and the digest. Errors are logged; the next Step retries.
+func (t *Tracker) Step(ctx context.Context) {
+	if !t.loaded {
+		if err := t.Load(); err != nil {
+			t.logf("opens: tracker: %v", err)
+			return
+		}
+	}
+	for _, s := range t.Recent() {
+		if ctx.Err() != nil {
+			return
+		}
+		t.mu.Lock()
+		_, has := t.profiles[s.Ticker]
+		t.mu.Unlock()
+		if !has {
+			t.profile(ctx, s, "detected")
+		}
+	}
+	quotes, err := readOptional[NewSeriesQuote](filepath.Join(t.Dir, newQuotesFile))
+	if err != nil {
+		t.logf("opens: tracker: %v", err)
+		return
+	}
+	for _, q := range quotes {
+		if ctx.Err() != nil {
+			return
+		}
+		t.followUp(ctx, q)
+	}
+	if err := t.digest(quotes); err != nil {
+		t.logf("opens: digest: %v", err)
+	}
+}
+
+func (t *Tracker) profile(ctx context.Context, s NewSeriesRecord, why string) {
+	var markets []kalshi.Market
+	for _, status := range []string{"open", "unopened"} {
+		ms, err := t.REST.Markets(ctx, kalshi.MarketsQuery{Series: s.Ticker, Status: status})
+		if err != nil {
+			if ctx.Err() == nil {
+				t.logf("opens: profile %s: %v", s.Ticker, err)
+			}
+			return
+		}
+		markets = append(markets, ms...)
+	}
+	p := Profile(s, markets, t.now(), why)
+	if err := storage.AppendLine(filepath.Join(t.Dir, newProfilesFile), p); err != nil {
+		t.logf("opens: %v", err)
+		return
+	}
+	t.mu.Lock()
+	t.profiles[s.Ticker] = p
+	t.mu.Unlock()
+	if t.NewQuotes != nil && t.Single(s.Ticker) {
+		t.NewQuotes.Promote(s.Ticker, t.now())
+	}
+}
+
+// followUp takes q's due follow-ups.
+func (t *Tracker) followUp(ctx context.Context, q NewSeriesQuote) {
+	now := t.now()
+	first := time.UnixMilli(q.T)
+	for _, o := range FollowUpOffsets {
+		key := q.Series + "|" + o.Name
+		t.mu.Lock()
+		done := t.followUps[key]
+		t.mu.Unlock()
+		due := first.Add(o.D)
+		if done || now.Before(due) {
+			continue
+		}
+		event := q.Event
+		if event == "" {
+			event = eventOfMarket(q.Market)
+		}
+		var f NewSeriesFollowUp
+		if due.Add(followUpGiveUp).Before(t.started) {
+			continue // due long before the tracker ran: nothing to record
+		}
+		if now.Sub(due) > followUpGiveUp {
+			f = NewSeriesFollowUp{T: now.UnixMilli(), Series: q.Series, Event: event, Market: q.Market, Offset: o.Name,
+				DueMs: due.UnixMilli(), Missed: true, Spread: -1, MedianSpread: -1}
+		} else {
+			ms, err := t.REST.Markets(ctx, kalshi.MarketsQuery{Event: event})
+			if err != nil {
+				if ctx.Err() == nil {
+					t.logf("opens: follow-up %s %s: %v", q.Series, o.Name, err)
+				}
+				return
+			}
+			f = FollowUp(q, event, o.Name, due, ms, t.now())
+		}
+		if err := storage.AppendLine(filepath.Join(t.Dir, newFollowUpsFile), f); err != nil {
+			t.logf("opens: %v", err)
+			return
+		}
+		t.mu.Lock()
+		t.followUps[key] = true
+		rec, has := t.profiles[q.Series]
+		t.mu.Unlock()
+		// Refresh the profile at +5m and +24h: a series quoted soon
+		// after it was detected may have listed little then.
+		if !f.Missed && (o.Name == "5m" || o.Name == "24h") {
+			s := NewSeriesRecord{Ticker: q.Series, Title: q.Title}
+			if has {
+				s.Frequency, s.SettlementSources = rec.Frequency, rec.Sources
+			}
+			for _, r := range t.Recent() {
+				if r.Ticker == q.Series {
+					s = r
+				}
+			}
+			t.profile(ctx, s, "followup-"+o.Name)
+		}
+	}
+}
+
+// eventOfMarket is a market ticker's event: everything before its last
+// dash (KXGGCOUNT-10JAN27DEB-1 -> KXGGCOUNT-10JAN27DEB).
+func eventOfMarket(m string) string {
+	if i := strings.LastIndexByte(m, '-'); i > 0 {
+		return m[:i]
+	}
+	return m
+}
+
+// digest writes the day's digest once its time has come, and keeps it
+// exposed for digestShown.
+func (t *Tracker) digest(quotes []NewSeriesQuote) error {
+	now := t.now().UTC()
+	at := time.Date(now.Year(), now.Month(), now.Day(), DigestHourUTC, 0, 0, 0, time.UTC)
+	if now.Before(at) {
+		at = at.AddDate(0, 0, -1)
+	}
+	if !t.shownAt.IsZero() && now.Sub(t.shownAt) > digestShown {
+		t.Metrics.SetDigest(nil, t.shownAt)
+		t.shownAt = time.Time{}
+	}
+	day := at.Format("2006-01-02")
+	path := filepath.Join(t.Dir, digestDir, day+".md")
+	if _, err := os.Stat(path); err == nil {
+		return nil // written
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	rows, err := t.digestRows(quotes, at.Add(-digestLag-24*time.Hour), at.Add(-digestLag))
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(path, []byte(DigestMarkdown(day, rows, t.Cfg.Quote))); err != nil {
+		return err
+	}
+	t.logf("opens: wrote the %s new-series digest (%d series)", day, len(rows))
+	if now.Sub(at) > digestShown {
+		return nil // written late (the scanner was down at digest time): not emailed
+	}
+	es := make([]metrics.DigestEntry, 0, len(rows))
+	for i, r := range rows {
+		es = append(es, digestEntry(i+1, r))
+	}
+	t.Metrics.SetDigest(es, now)
+	t.shownAt = now
+	return nil
+}
+
+// digestRows gathers the series first quoted in [from, to), ranked.
+func (t *Tracker) digestRows(quotes []NewSeriesQuote, from, to time.Time) ([]DigestRow, error) {
+	openings, err := readOptional[NewSeriesOpening](filepath.Join(t.Dir, newOpeningsFile))
+	if err != nil {
+		return nil, err
+	}
+	fus, err := readOptional[NewSeriesFollowUp](filepath.Join(t.Dir, newFollowUpsFile))
+	if err != nil {
+		return nil, err
+	}
+	op := map[string]NewSeriesOpening{}
+	for _, o := range openings {
+		op[o.Series] = o
+	}
+	fu := map[string]map[string]NewSeriesFollowUp{}
+	for _, f := range fus {
+		if fu[f.Series] == nil {
+			fu[f.Series] = map[string]NewSeriesFollowUp{}
+		}
+		fu[f.Series][f.Offset] = f
+	}
+	var rows []DigestRow
+	seen := map[string]bool{}
+	for _, q := range quotes {
+		at := time.UnixMilli(q.T)
+		if seen[q.Series] || at.Before(from) || !at.Before(to) {
+			continue
+		}
+		seen[q.Series] = true
+		r := DigestRow{Quote: q, FollowUps: fu[q.Series], Mechanical: "unknown"}
+		t.mu.Lock()
+		if p, ok := t.profiles[q.Series]; ok {
+			r.Profile = &p
+		}
+		t.mu.Unlock()
+		if o, ok := op[q.Series]; ok {
+			r.Opening, r.Mechanical = &o, o.Mechanical
+		}
+		if f, ok := r.FollowUps["1h"]; ok && !f.Missed {
+			r.WideAt1h = f.Spread < 0 || f.Spread > t.Cfg.Quote.MaxSpreadBps
+		}
+		rows = append(rows, r)
+	}
+	RankDigest(rows)
+	return rows, nil
+}
+
+func digestEntry(rank int, r DigestRow) metrics.DigestEntry {
+	e := metrics.DigestEntry{Rank: rank, Series: r.Quote.Series, Title: r.Quote.Title, EventsPerDay: "unknown",
+		Spread1h: "not taken", Mechanical: r.Mechanical, PublicSource: "unknown",
+		FirstQuote: fmt.Sprintf("%s %s/%s", r.Quote.Market, cents(r.Quote.Bid), cents(r.Quote.Ask))}
+	if r.Profile != nil {
+		if r.Profile.From != "" {
+			e.EventsPerDay = perDay(r.Profile.EventsPerDay)
+		}
+		e.PublicSource = r.Profile.PublicSource
+	}
+	if f, ok := r.FollowUps["1h"]; ok {
+		e.Spread1h = spreadText(f)
+	}
+	return e
+}
+
+func perDay(x float64) string {
+	switch {
+	case x >= 10:
+		return fmt.Sprintf("%.0f", x)
+	case x >= 1:
+		return fmt.Sprintf("%.1f", x)
+	default:
+		return fmt.Sprintf("%.2f", x)
+	}
+}
+
+func spreadText(f NewSeriesFollowUp) string {
+	switch {
+	case f.Missed:
+		return "missed"
+	case f.Spread < 0:
+		return "one-sided"
+	default:
+		return cents(f.Spread)
+	}
+}
+
+// DigestMarkdown is the digest file: the ranked table, then each
+// series' detail.
+func DigestMarkdown(day string, rows []DigestRow, rule QuoteRule) string {
+	var b strings.Builder
+	p := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
+	p("# New series digest, %s\n\n", day)
+	p("New series first quoted (%v) in the 24 hours to %02d:00 UTC, less an hour so each has its +1h follow-up. "+
+		"Ranked by events a day (tiers: 10+, 1-10, weekly-daily, less, unknown), then a spread still wider than %s "+
+		"(or one-sided) an hour after the first quote, a mechanical opening, a public settlement source. "+
+		"Series with %d+ events a day also get a single alert.\n\n", rule, DigestHourUTC, cents(rule.MaxSpreadBps), SingleAlertEventsPerDay)
+	if len(rows) == 0 {
+		p("None.\n")
+		return b.String()
+	}
+	p("| # | Series | Title | Events/day | Strikes | First quote | +5m | +1h | +24h | Mechanical | Public source |\n")
+	p("|---|---|---|---|---|---|---|---|---|---|---|\n")
+	for i, r := range rows {
+		e := digestEntry(i+1, r)
+		strikes := ""
+		if r.Profile != nil && r.Profile.Events > 0 {
+			strikes = fmt.Sprintf("%g", r.Profile.StrikesPerEvent)
+		}
+		col := func(off string) string {
+			if f, ok := r.FollowUps[off]; ok {
+				return spreadText(f)
+			}
+			return ""
+		}
+		p("| %d | %s | %s | %s | %s | %s %s x %s / %s x %s | %s | %s | %s | %s | %s |\n", i+1, r.Quote.Series,
+			strings.ReplaceAll(r.Quote.Title, "|", "/"), e.EventsPerDay, strikes, r.Quote.Market,
+			cents(r.Quote.Bid), centi(r.Quote.BidSz), cents(r.Quote.Ask), centi(r.Quote.AskSz),
+			col("5m"), col("1h"), col("24h"), r.Mechanical, e.PublicSource)
+	}
+	p("\n## Detail\n")
+	for i, r := range rows {
+		p("\n### %d. %s\n\n", i+1, r.Quote.Series)
+		if pr := r.Profile; pr != nil {
+			p("- Listing (%s): %d event(s), %d close time(s); %s events a day (%s), %.1f a week; Kalshi says %q.\n",
+				time.UnixMilli(pr.T).UTC().Format("01-02 15:04Z"), pr.Events, pr.CloseTimes, perDay(pr.EventsPerDay),
+				cmp.Or(pr.From, "unknown"), pr.EventsPerWeek, pr.Frequency)
+			p("- Strikes per event: median %g, most %d.\n", pr.StrikesPerEvent, pr.MaxStrikes)
+			var src []string
+			for _, s := range pr.Sources {
+				src = append(src, fmt.Sprintf("%s (%s)", s.Name, s.URL))
+			}
+			p("- Settlement source: %s; public: %s.\n", cmp.Or(strings.Join(src, "; "), "none listed"), pr.PublicSource)
+			if pr.Rules != "" {
+				p("- Rules: %s\n", strings.ReplaceAll(pr.Rules, "\n", " "))
+			}
+		} else {
+			p("- No profile yet.\n")
+		}
+		if o := r.Opening; o != nil {
+			p("- Opening (%s): %d of %d rung(s) quoted; equal sizes %.0f%%, at the %s spread %.0f%%, posted within %.1f s: mechanical %s.\n",
+				o.Event, o.Quoted, o.Rungs, o.EqualSizes*100, cents(o.Spread), o.SameSpread*100, float64(o.PostSpanMs)/1000, o.Mechanical)
+		}
+		for _, off := range FollowUpOffsets {
+			if f, ok := r.FollowUps[off.Name]; ok && !f.Missed {
+				p("- +%s: %s bid %s x %s, ask %s x %s; event %d of %d market(s) two-sided, median spread %s.\n", off.Name,
+					f.Market, cents(f.Bid), centi(f.BidSz), cents(f.Ask), centi(f.AskSz), f.TwoSided, f.Markets, spreadOrNone(f.MedianSpread))
+			}
+		}
+	}
+	return b.String()
+}
+
+func spreadOrNone(bps int) string {
+	if bps < 0 {
+		return "none"
+	}
+	return cents(bps)
+}
+
+// writeFileAtomic writes path through a temporary file in its directory.
+func writeFileAtomic(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

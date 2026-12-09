@@ -96,7 +96,7 @@ new-series alert and the bad-maker evaluation. It is `quote` in
 
 When a series detected as new (see Assumptions) gets a two-sided quote
 under the quote rule on any of its markets within its first
-`new_series_days` (14), the scanner raises the alert once per series:
+`new_series_days` (14), the scanner records it once per series:
 
 - a log line, `opens: NEW SERIES QUOTED <ticker> (<title>, first seen
   <time>): <market> bid <price> x <size>, ask <price> x <size>
@@ -104,7 +104,11 @@ under the quote rule on any of its markets within its first
 - a line in `opens/new_series_quotes.jsonl`;
 - the gauge `opens_new_series_quoted`, whose value is the quote's Unix
   time and whose labels are `series`, `title`, `market`, `bid`, `ask`
-  (cents), `bid_size`, `ask_size` (contracts) and `spread_bps`.
+  (cents), `bid_size`, `ask_size` (contracts) and `spread_bps`, **only for
+  a series whose profile lists 10 or more events a day**
+  (`SingleAlertEventsPerDay`, `internal/opens/tracker.go`). A series
+  whose profile shows that only later (the +5m follow-up refreshes it) is
+  exposed then. Every other quoted series is in the daily digest below.
 
 The check runs live in the capture: for a new series still waiting for
 its quote, each rung's full book is rebuilt from the events and held to
@@ -121,6 +125,64 @@ and title, and the body has the market, both sides and the spread. It
 groups by series, repeats at most every 30 days, and keeps firing for
 15 minutes across scrape gaps, so a scanner restart does not send it
 again.
+
+## New series: profile, opening, follow-ups and the digest
+
+Since 2026-12-09 (`internal/opens/tracker.go`, a goroutine of pmde-scan
+with its own REST client at one request a second):
+
+- **Profile** (`new_series_profiles.jsonl`, last line per series is
+  current): every new series is profiled when detected, and a quoted one
+  again at +5m and +24h. From its open and unopened markets:
+  - **Events a day and a week.** These are events per distinct event close
+    time, divided by the median gap between close times in days (`from:
+    listing`). With fewer than two close times they come from Kalshi's
+    `frequency` label instead (`from: frequency`: fifteen_min 96, hourly
+    24, daily 1, weekly 1/7, monthly 12/365, quarterly 4/365, annual
+    1/365). Otherwise they are unknown.
+  - **Strikes per event**: the median and the maximum number of markets.
+  - **Settlement source**: the series' `settlement_sources`, plus one
+    market's `rules_primary`.
+  - **`public_source`**: `yes` if a source has a URL off kalshi.com and off
+    a short list of paid-data hosts, `no` if not, `unknown` if none is
+    listed. It is a heuristic.
+- **Opening** (`new_series_openings.jsonl`): in the capture where a new
+  series gets its first quote, every rung of that event is watched to the
+  end of the capture, and each rung's first qualifying quote is kept.
+  **Mechanical** is `yes` when:
+  - at least two rungs are quoted;
+  - at least 80% of them have equal bid and ask sizes;
+  - at least 80% are at the event's most common spread;
+  - all were posted within one second.
+
+  It is `no` otherwise, and `n/a` with one quoted rung.
+- **Follow-ups** (`new_series_followups.jsonl`): at +5m, +1h and +24h after
+  the first quote, the first-quoted event's markets are listed from REST.
+  Each follow-up records:
+  - the first-quoted market's best bid and ask, sizes and spread;
+  - how many of the event's markets are two-sided, and their median
+    spread.
+
+  A follow-up not taken within 6 hours of due (the scanner was down) is
+  recorded as `missed`.
+- **Digest** (`digest/<day>.md`, daily at 14:00 UTC): the series first
+  quoted in the 24 hours ending 13:00 UTC, so each has its +1h follow-up.
+  They are ranked by:
+  1. events a day, by tier: 10+, 1-10, weekly to daily, less, unknown;
+  2. a spread still wider than the quote rule's 10c an hour after the
+     first quote, or one-sided;
+  3. a mechanical opening;
+  4. a public settlement source;
+  5. events a day exactly.
+
+  The file has the ranked table and each series' detail. For the email,
+  the scanner exposes `opens_new_series_digest` (one series per entry,
+  labelled with its rank and what it was ranked on) for 3 hours. Grafana
+  rule `pmde-new-series-digest` groups it into one email to
+  `pmde-digest-email` (no resolve messages). If the scanner was down at
+  14:00, the file is written when it comes back but no email is sent.
+  The email's lines carry their rank; Grafana may list them in another
+  order.
 
 ## The bad-maker alert
 
@@ -421,7 +483,11 @@ nothing the open capture, backfill or reports read.
 |---|---|---|
 | `series/<YYYY-MM-DD>.jsonl` | scan, `series` | Kalshi's whole series list, once per UTC day (about 16,000 series, 4MB), with each series' frequency, `fee_type` and `fee_multiplier`. |
 | `new_series.jsonl` | scan | One line per series that was in no earlier snapshot. |
-| `new_series_quotes.jsonl` | scan | A new series' first qualifying quote, one line per series. |
+| `new_series_quotes.jsonl` | scan | A new series' first qualifying quote, one line per series (with its event since 2026-12-09). |
+| `new_series_profiles.jsonl` | scan | New-series profiles: events a day and week, strikes per event, settlement sources and rules. Last line per series is current. |
+| `new_series_openings.jsonl` | scan | The opening in which a new series was first quoted: each rung's first quote and the mechanical verdict. |
+| `new_series_followups.jsonl` | scan | +5m, +1h and +24h books of a new series' first-quoted event. |
+| `digest/<day>.md` | scan | The daily new-series digest. |
 | `events.jsonl` | scan | The events of scheduled markets: title, `mutually_exclusive`. |
 | `events/<series>/<YYYY-MM-DD>.jsonl` | scan | Captured book events; the day is the market's open day (UTC). |
 | `captures.jsonl` | scan | One line per captured market: counts, resyncs, `rungs` sharing its connection, `complete`. |
@@ -478,7 +544,8 @@ built before its market's capture existed is rebuilt once.
 | `opens_rest_responses_total{code}` | REST responses, retries included; watch `429`. |
 | `opens_poll_errors_total{kind}` | Polls that failed after retries. |
 | `opens_writer_blocked_seconds_total` | Book goroutines blocked on the recorder's queue. |
-| `opens_new_series_quoted{series,title,market,bid,ask,bid_size,ask_size,spread_bps}` | A new series' first qualifying quote; the value is its Unix time. See "The new-series alert". |
+| `opens_new_series_quoted{series,title,market,bid,ask,bid_size,ask_size,spread_bps}` | A new series' first qualifying quote, for series listing 10+ events a day; the value is its Unix time. See "The new-series alert". |
+| `opens_new_series_digest{rank,series,title,events_per_day,spread_1h,mechanical,public_source,first_quote}` | The day's digest, for 3 hours after it is written; the value is its Unix time. |
 | `opens_bad_maker_alert_until_timestamp_seconds{series,title,thresholds}`, `opens_bad_maker_stat{series,title,thresholds,stat}` | Bad-maker candidates from the last `badmakers` run, and their numbers. See "The bad-maker alert". |
 
 Apart from `opens_new_series_quoted` and the bad-maker pair, they

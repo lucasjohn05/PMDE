@@ -42,6 +42,8 @@ type NewSeriesRecord struct {
 	Title     string `json:"title"`
 	Category  string `json:"category"`
 	Frequency string `json:"frequency"`
+
+	SettlementSources []kalshi.SettlementSource `json:"settlement_sources,omitempty"`
 }
 
 // Discovery polls Kalshi's REST API for series, markets and events, and
@@ -202,7 +204,8 @@ func (d *Discovery) PollSeries(ctx context.Context) error {
 		if !d.baseline {
 			continue
 		}
-		rec := NewSeriesRecord{T: start.UnixMilli(), Ticker: s.Ticker, Title: s.Title, Category: s.Category, Frequency: s.Frequency}
+		rec := NewSeriesRecord{T: start.UnixMilli(), Ticker: s.Ticker, Title: s.Title, Category: s.Category, Frequency: s.Frequency,
+			SettlementSources: s.SettlementSources}
 		if err := storage.AppendLine(filepath.Join(d.Dir, newSeriesFile), rec); err != nil {
 			return err
 		}
@@ -225,6 +228,27 @@ func (d *Discovery) NewSeries(ticker string) (rec NewSeriesRecord, ok bool) {
 	defer d.mu.Unlock()
 	rec, ok = d.newInfo[ticker]
 	return rec, ok
+}
+
+// RecentNewSeries is every series detected as new within NewSeriesFor
+// of now, most recent first. Safe to call from any goroutine.
+func (d *Discovery) RecentNewSeries() []NewSeriesRecord {
+	now := d.now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []NewSeriesRecord
+	for _, r := range d.newInfo {
+		if now.Sub(time.UnixMilli(r.T)) <= d.Cfg.NewSeriesFor {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b NewSeriesRecord) int {
+		if c := cmp.Compare(b.T, a.T); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Ticker, b.Ticker)
+	})
+	return out
 }
 
 // Watched is the series whose opens are captured: the allowlist, plus

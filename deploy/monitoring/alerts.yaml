@@ -858,7 +858,7 @@ groups:
           execErrState: Error
           keepFiringFor: 15m
           annotations:
-            description: '{{ $labels.market }}: bid {{ $labels.bid }} x {{ $labels.bid_size }}, ask {{ $labels.ask }} x {{ $labels.ask_size }} contracts, spread {{ $labels.spread_bps }} bps. The series'' first two-sided quote under the quote rule within its first 14 days.'
+            description: '{{ $labels.market }}: bid {{ $labels.bid }} x {{ $labels.bid_size }}, ask {{ $labels.ask }} x {{ $labels.ask_size }} contracts, spread {{ $labels.spread_bps }} bps. The series'' first two-sided quote under the quote rule within its first 14 days. Only series listing 10 or more events a day are alerted one by one; the rest are in the daily new-series digest.'
             summary: 'New series quoted: {{ $labels.series }} ({{ $labels.title }})'
           labels:
             service: pmde
@@ -869,6 +869,51 @@ groups:
             group_by:
                 - alertname
                 - series
+            repeat_interval: 30d
+        - uid: pmde-new-series-digest
+          title: New Kalshi series digest
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-prom
+              model:
+                expr: opens_new_series_digest{job="pmde-scan"}
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0
+                        type: gt
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          annotations:
+            description: '#{{ $labels.rank }} {{ $labels.series }} ({{ $labels.title }}): {{ $labels.events_per_day }} events a day; spread an hour after the first quote {{ $labels.spread_1h }}; mechanical opening {{ $labels.mechanical }}; public settlement source {{ $labels.public_source }}; first quote {{ $labels.first_quote }}. Full digest: opens/digest/<day>.md on the droplet.'
+            summary: 'New series digest #{{ $labels.rank }}: {{ $labels.series }}'
+          labels:
+            service: pmde
+            severity: info
+          isPaused: false
+          notification_settings:
+            receiver: pmde-digest-email
+            group_by:
+                - alertname
+            group_wait: 2m
+            group_interval: 1h
             repeat_interval: 30d
         - uid: pmde-disk-80
           title: Disk 80% full (pmde data, gas state)
@@ -966,6 +1011,15 @@ contactPoints:
       name: pmde-bad-maker-email
       receivers:
         - uid: pmde-bad-maker-email
+          type: email
+          settings:
+            addresses: <ALERT_EMAIL>
+            singleEmail: true
+          disableResolveMessage: true
+    - orgId: 1
+      name: pmde-digest-email
+      receivers:
+        - uid: pmde-digest-email
           type: email
           settings:
             addresses: <ALERT_EMAIL>

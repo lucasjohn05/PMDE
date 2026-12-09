@@ -24,6 +24,7 @@ type NewSeriesQuote struct {
 	Title      string `json:"title"`
 	DetectedMs int64  `json:"detected_ms"` // when the series was first seen
 	Market     string `json:"market"`
+	Event      string `json:"event,omitempty"`
 	OpenMs     int64  `json:"open_ms"`
 	Bid        int    `json:"bid"`    // bps
 	Ask        int    `json:"ask"`    // bps
@@ -31,19 +32,26 @@ type NewSeriesQuote struct {
 	AskSz      int64  `json:"ask_sz"`
 }
 
-// NewSeriesQuotes raises the new-series alert: the first time a series
-// detected within its first For gets a qualifying quote, it logs the
-// quote, appends it to new_series_quotes.jsonl and exposes it as
-// opens_new_series_quoted. Only the first quote of a series counts.
+// NewSeriesQuotes records the first time a series detected within its
+// first For gets a qualifying quote: it logs the quote and appends it to
+// new_series_quotes.jsonl. Only the first quote of a series counts.
 //
-// The metric stays exposed until the series' For has run out, across
-// restarts (the file is read back by Load), so an alert on it fires once
-// per series. Safe for concurrent use.
+// The single alert, opens_new_series_quoted, is only for series that
+// list many events a day (Single): a series is exposed when it is quoted
+// if Single says so then, or later when the Tracker's profile shows it
+// (Promote). Every other quoted series goes to the daily digest
+// (Tracker). The metric stays exposed until the series' For has run out,
+// across restarts (the file is read back by Load), so an alert on it
+// fires once per series. Safe for concurrent use.
 type NewSeriesQuotes struct {
 	Dir     string        // <data-dir>/opens
 	For     time.Duration // how long after detection a series counts as new
 	Metrics *metrics.Opens
 	Logf    func(format string, args ...any)
+
+	// Single reports whether a series gets the single alert. Nil: every
+	// series does.
+	Single func(series string) bool
 
 	mu     sync.Mutex
 	quoted map[string]NewSeriesQuote // series -> its first quote
@@ -64,11 +72,26 @@ func (n *NewSeriesQuotes) Load(now time.Time) error {
 			continue
 		}
 		n.quoted[q.Series] = q
-		if n.stillNew(q, now) {
+		if n.stillNew(q, now) && n.single(q.Series) {
 			n.Metrics.SetNewSeriesQuoted(q.metric())
 		}
 	}
 	return nil
+}
+
+func (n *NewSeriesQuotes) single(series string) bool {
+	return n.Single == nil || n.Single(series)
+}
+
+// Promote raises the single alert for series' recorded quote, if it has
+// one and is still new at now: the Tracker calls it once a profile shows
+// the series lists enough events a day. Exposing it again is harmless.
+func (n *NewSeriesQuotes) Promote(series string, now time.Time) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if q, ok := n.quoted[series]; ok && n.stillNew(q, now) {
+		n.Metrics.SetNewSeriesQuoted(q.metric())
+	}
 }
 
 func (n *NewSeriesQuotes) stillNew(q NewSeriesQuote, now time.Time) bool {
@@ -98,7 +121,9 @@ func (n *NewSeriesQuotes) Quoted(q NewSeriesQuote, now time.Time) bool {
 	if err := storage.AppendLine(filepath.Join(n.Dir, newQuotesFile), q); err != nil && n.Logf != nil {
 		n.Logf("opens: %v", err)
 	}
-	n.Metrics.SetNewSeriesQuoted(q.metric())
+	if n.single(q.Series) {
+		n.Metrics.SetNewSeriesQuoted(q.metric())
+	}
 	if n.Logf != nil {
 		n.Logf("opens: NEW SERIES QUOTED %s (%s, first seen %s): %s bid %s x %s, ask %s x %s contracts, spread %d bps, %+.1fs after its open",
 			q.Series, q.Title, time.UnixMilli(q.DetectedMs).UTC().Format(time.RFC3339), q.Market,
