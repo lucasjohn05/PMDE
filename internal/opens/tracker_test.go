@@ -2,6 +2,7 @@ package opens
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -348,5 +349,90 @@ func TestTrackerLateQuotesCatchUp(t *testing.T) {
 	tr.Step(context.Background())
 	if calls != 1 || len(tr.late) != 0 {
 		t.Errorf("%d calls, %d pending; want 1 and 0", calls, len(tr.late))
+	}
+}
+
+// Pending late checks survive a restart: a second Tracker on the same
+// directory picks them up where the first left off; one too old is
+// dropped.
+func TestTrackerLateChecksSurviveRestart(t *testing.T) {
+	dir := t.TempDir()
+	open := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	clock := open
+	var mu sync.Mutex
+	calls := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ev := r.URL.Query().Get("event_ticker")
+		mu.Lock()
+		calls[ev]++
+		mu.Unlock()
+		book := ""
+		if ev == "KXA-1" && !clock.Before(open.Add(15*time.Minute)) {
+			book = `,"yes_bid_dollars":"0.4200","yes_bid_size_fp":"30.00","yes_ask_dollars":"0.4800","yes_ask_size_fp":"25.00"`
+		}
+		fmt.Fprintf(w, `{"markets":[{"ticker":"%s-X","event_ticker":%q,"open_time":"2026-12-09T09:00:00Z"%s}]}`, ev, ev, book)
+	}))
+	defer srv.Close()
+	newTracker := func() *Tracker {
+		m := metrics.NewOpens(prometheus.NewRegistry())
+		tr := &Tracker{REST: &kalshi.REST{Base: srv.URL, Interval: time.Nanosecond}, Dir: dir, Cfg: DefaultConfig(), Metrics: m,
+			Now: func() time.Time { return clock }, Recent: func() []NewSeriesRecord { return nil }}
+		tr.NewQuotes = &NewSeriesQuotes{Dir: dir, For: 14 * 24 * time.Hour, Metrics: m}
+		if err := tr.NewQuotes.Load(clock); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.Load(); err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	saved := func() []lateCheckFile {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, lateChecksFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fs []lateCheckFile
+		if err := json.Unmarshal(b, &fs); err != nil {
+			t.Fatal(err)
+		}
+		return fs
+	}
+	ctx := context.Background()
+
+	tr := newTracker()
+	tr.WatchLate(NewSeriesRecord{T: open.Add(-time.Hour).UnixMilli(), Ticker: "KXA", Title: "A"}, "KXA-1", open)
+	tr.WatchLate(NewSeriesRecord{T: open.Add(-time.Hour).UnixMilli(), Ticker: "KXB", Title: "B"}, "KXB-1", open)
+	if fs := saved(); len(fs) != 2 || fs[0].Next != 0 || fs[0].Series.Title != "A" {
+		t.Fatalf("saved on add: %+v", fs)
+	}
+	clock = open.Add(5 * time.Minute)
+	tr.Step(ctx) // +5m: nothing yet on either
+	if fs := saved(); len(fs) != 2 || fs[0].Next != 1 || fs[1].Next != 1 {
+		t.Fatalf("saved after +5m: %+v", fs)
+	}
+
+	// Restart: a new Tracker takes the +15m checks.
+	clock = open.Add(16 * time.Minute)
+	tr2 := newTracker()
+	tr2.Step(ctx)
+	qs, err := storage.ReadJSONL[NewSeriesQuote](filepath.Join(dir, newQuotesFile))
+	if err != nil || len(qs) != 1 || qs[0].Series != "KXA" || qs[0].Source != "rest+15m" {
+		t.Fatalf("after restart: quotes %+v %v", qs, err)
+	}
+	if fs := saved(); len(fs) != 1 || fs[0].Event != "KXB-1" || fs[0].Next != 2 {
+		t.Fatalf("saved after +15m: %+v", fs)
+	}
+	mu.Lock()
+	if calls["KXA-1"] != 2 || calls["KXB-1"] != 2 {
+		t.Errorf("calls %v: want +5m and +15m for each, none repeated", calls)
+	}
+	mu.Unlock()
+
+	// A restart long after the last check was due drops it.
+	clock = open.Add(time.Hour + followUpGiveUp + time.Minute)
+	tr3 := newTracker()
+	if len(tr3.late) != 0 || len(saved()) != 0 {
+		t.Errorf("stale check kept: %v %+v", tr3.late, saved())
 	}
 }

@@ -3,6 +3,7 @@ package opens
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -27,6 +28,7 @@ const (
 	newProfilesFile  = "new_series_profiles.jsonl"
 	newOpeningsFile  = "new_series_openings.jsonl"
 	newFollowUpsFile = "new_series_followups.jsonl"
+	lateChecksFile   = "late_checks.json" // pending late-quote checks, rewritten on each change
 	digestDir        = "digest"
 )
 
@@ -73,7 +75,9 @@ var FollowUpOffsets = []struct {
 // minutes in (the hourly temperature series: a median of 7-8 minutes in
 // Nov-Dec 2026). One REST call per event per check; the first that
 // meets the quote rule is recorded as the series' first quote, late.
-// Checks are held in memory: a restart drops the pending ones.
+// Pending checks are saved to late_checks.json and read back by Load,
+// so a restart keeps them; one whose last check fell due over
+// followUpGiveUp before the restart is dropped.
 var LateQuoteChecks = []struct {
 	Name string
 	D    time.Duration
@@ -84,7 +88,66 @@ type lateCheck struct {
 	s     NewSeriesRecord
 	event string
 	open  time.Time
-	next  int // index into LateQuoteChecks
+	next  int // index into LateQuoteChecks; guarded by Tracker.mu
+}
+
+// lateCheckFile is one entry of late_checks.json.
+type lateCheckFile struct {
+	Series NewSeriesRecord `json:"series"`
+	Event  string          `json:"event"`
+	OpenMs int64           `json:"open_ms"`
+	Next   int             `json:"next"`
+}
+
+// saveLateLocked rewrites late_checks.json from t.late. t.mu is held.
+// A failed write is logged: the checks still run, but a restart before
+// the next good write loses the latest change.
+func (t *Tracker) saveLateLocked() {
+	out := make([]lateCheckFile, 0, len(t.late))
+	for _, c := range t.late {
+		out = append(out, lateCheckFile{Series: c.s, Event: c.event, OpenMs: c.open.UnixMilli(), Next: c.next})
+	}
+	slices.SortFunc(out, func(a, b lateCheckFile) int { return cmp.Compare(a.Event, b.Event) })
+	b, err := json.Marshal(out)
+	if err == nil {
+		err = writeFileAtomic(filepath.Join(t.Dir, lateChecksFile), b)
+	}
+	if err != nil {
+		t.logf("opens: saving late-quote checks: %v", err)
+	}
+}
+
+// loadLateLocked reads late_checks.json back. t.mu is held.
+func (t *Tracker) loadLateLocked(now time.Time) error {
+	t.late = map[string]*lateCheck{}
+	b, err := os.ReadFile(filepath.Join(t.Dir, lateChecksFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var in []lateCheckFile
+	if err := json.Unmarshal(b, &in); err != nil {
+		return fmt.Errorf("%s: %w", lateChecksFile, err)
+	}
+	dropped := 0
+	for _, f := range in {
+		open := time.UnixMilli(f.OpenMs)
+		last := open.Add(LateQuoteChecks[len(LateQuoteChecks)-1].D)
+		if f.Next < 0 || f.Next >= len(LateQuoteChecks) || now.Sub(last) > followUpGiveUp {
+			dropped++
+			continue
+		}
+		t.late[f.Event] = &lateCheck{s: f.Series, event: f.Event, open: open, next: f.Next}
+	}
+	if len(in) > 0 {
+		t.logf("opens: %d pending late-quote check(s) restored, %d too old dropped", len(t.late), dropped)
+	}
+	if dropped > 0 {
+		t.saveLateLocked()
+	}
+	return nil
 }
 
 // paidSourceHosts are settlement-source hosts whose data is not free to
@@ -468,6 +531,7 @@ func (t *Tracker) WatchLate(s NewSeriesRecord, event string, open time.Time) {
 	}
 	if _, ok := t.late[event]; !ok {
 		t.late[event] = &lateCheck{s: s, event: event, open: open}
+		t.saveLateLocked()
 	}
 }
 
@@ -476,14 +540,14 @@ func (t *Tracker) WatchLate(s NewSeriesRecord, event string, open time.Time) {
 func (t *Tracker) lateQuotes(ctx context.Context) {
 	now := t.now()
 	t.mu.Lock()
-	var due []*lateCheck
+	var due []lateCheck // copies: c.next changes only under t.mu
 	for _, c := range t.late {
 		if !now.Before(c.open.Add(LateQuoteChecks[c.next].D)) {
-			due = append(due, c)
+			due = append(due, *c)
 		}
 	}
 	t.mu.Unlock()
-	slices.SortFunc(due, func(a, b *lateCheck) int { return cmp.Or(a.open.Compare(b.open), cmp.Compare(a.event, b.event)) })
+	slices.SortFunc(due, func(a, b lateCheck) int { return cmp.Or(a.open.Compare(b.open), cmp.Compare(a.event, b.event)) })
 	for _, c := range due {
 		if ctx.Err() != nil {
 			return
@@ -508,17 +572,26 @@ func (t *Tracker) lateQuotes(ctx context.Context) {
 			t.dropLate(c.event)
 			continue
 		}
-		c.next++
-		if c.next == len(LateQuoteChecks) {
+		if c.next+1 == len(LateQuoteChecks) {
 			t.dropLate(c.event)
+			continue
 		}
+		t.mu.Lock()
+		if p := t.late[c.event]; p != nil {
+			p.next = c.next + 1
+			t.saveLateLocked()
+		}
+		t.mu.Unlock()
 	}
 }
 
 func (t *Tracker) dropLate(event string) {
 	t.mu.Lock()
-	delete(t.late, event)
-	t.mu.Unlock()
+	defer t.mu.Unlock()
+	if _, ok := t.late[event]; ok {
+		delete(t.late, event)
+		t.saveLateLocked()
+	}
 }
 
 // LateQuote is the best quote under rule among an event's markets' top
@@ -572,6 +645,9 @@ func (t *Tracker) Load() error {
 	}
 	for _, f := range fs {
 		t.followUps[f.Series+"|"+f.Offset] = true
+	}
+	if err := t.loadLateLocked(t.now()); err != nil {
+		return err
 	}
 	t.loaded = true
 	t.started = t.now()

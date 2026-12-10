@@ -130,7 +130,9 @@ alert and the digest treat it like any other, and the digest marks it
 it, not when it was posted, and a REST top of book is one level, so its
 size is the best price's only. A check that fell behind is folded into
 the latest one due; a series quoted meanwhile is dropped. Pending checks
-are held in memory, so a restart drops them (at most an hour's worth). The gauge stays exposed until the series is past its 14 days,
+are saved to `opens/late_checks.json` on every change and read back at
+startup, so a restart keeps them; one whose last check fell due more
+than 6 hours (`followUpGiveUp`) before the restart is dropped. The gauge stays exposed until the series is past its 14 days,
 across restarts (the file is read back at startup), so the alert fires
 once.
 
@@ -537,6 +539,7 @@ nothing the open capture, backfill or reports read.
 |---|---|---|
 | `series/<YYYY-MM-DD>.jsonl` | scan, `series` | Kalshi's whole series list, once per UTC day (about 16,000 series, 4MB), with each series' frequency, `fee_type` and `fee_multiplier`. |
 | `new_series.jsonl` | scan | One line per series that was in no earlier snapshot. |
+| `late_checks.json` | scan | Pending late-quote checks (series, event, open, next check), rewritten atomically on each change. |
 | `new_series_quotes.jsonl` | scan | A new series' first qualifying quote, one line per series (with its event since 2026-12-09; `late` and `source` when a REST check after the window found it). |
 | `new_series_profiles.jsonl` | scan | New-series profiles: events a day and week, strikes per event, settlement sources and rules. Last line per series is current. |
 | `new_series_openings.jsonl` | scan | The opening in which a new series was first quoted: each rung's first quote and the mechanical verdict. |
