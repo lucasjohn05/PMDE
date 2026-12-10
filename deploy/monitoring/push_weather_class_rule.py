@@ -78,7 +78,7 @@ def contact_point(addresses):
             "settings": {"addresses": addresses, "singleEmail": True, "subject": SUBJECT, "message": MESSAGE}}
 
 
-def test(addresses):
+def test():
     """One test email, shaped like a real alert, marked TEST."""
     alert = {
         "labels": {"alertname": RULE["title"], "series": "KXTESTWEATHER", "severity": "critical", "service": "pmde"},
@@ -93,18 +93,23 @@ def test(addresses):
                            "Market: https://kalshi.com/markets/kxtempnychs",
         },
     }
-    code, cps = call("GET", "/api/v1/provisioning/contact-points?name=" + NAME)
-    if code != 200 or not cps:
-        sys.exit(f"contact point {NAME} not in Grafana yet: {code}")
-    cfgs = [{"uid": c["uid"], "name": NAME, "type": c["type"], "settings": dict(c["settings"], addresses=addresses),
-             "disableResolveMessage": True} for c in cps]
-    code, out = call("POST", "/api/alertmanager/grafana/config/api/v1/receivers/test",
-                     {"alert": alert, "receivers": [{"name": NAME, "grafana_managed_receiver_configs": cfgs}]})
-    if code >= 300:
-        sys.exit(f"test failed: {code} {out}")
-    for r in out.get("receivers", []):
-        for g in r.get("grafana_managed_receiver_configs", []):
-            print(g.get("name"), g.get("uid"), g.get("status"), g.get("error", ""))
+    # Grafana 13 removed /api/alertmanager/grafana/config/api/v1/receivers/test;
+    # the receivers app API tests one stored integration.
+    code, fs = call("GET", "/api/frontend/settings")
+    if code != 200:
+        sys.exit(f"cannot read the stack's namespace: {code}")
+    base = f"/apis/notifications.alerting.grafana.app/v1beta1/namespaces/{fs['namespace']}/receivers"
+    code, rs = call("GET", base)
+    if code != 200:
+        sys.exit(f"cannot list receivers: {code} {rs}")
+    rcv = next((r for r in rs["items"] if r["spec"]["title"] == NAME), None)
+    if rcv is None:
+        sys.exit(f"contact point {NAME} not in Grafana yet")
+    for i in rcv["spec"]["integrations"]:
+        body = {"integration": {"uid": i["uid"], "type": i["type"], "version": i.get("version"),
+                                "settings": i["settings"], "disableResolveMessage": True}, "alert": alert}
+        code, out = call("POST", f"{base}/{rcv['metadata']['name']}/test", body)
+        print(i["type"], code, out)
 
 
 def main():
@@ -117,7 +122,7 @@ def main():
         sys.exit("no pmde-email contact point to copy the address from")
     addresses = src["settings"]["addresses"]
     if "--test" in sys.argv:
-        test(addresses)
+        test()
         return
     have = any(c.get("uid") == NAME for c in cps)
     code, base = call("GET", "/api/v1/provisioning/alert-rules/pmde-new-series-quoted")
