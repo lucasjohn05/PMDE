@@ -14,7 +14,7 @@ import (
 // temperature markets did for Philip Lesniak - many events a day, many
 // strikes, a public settlement source, and a book still wide an hour
 // after the first quote. It fires once per series, through the Grafana
-// rule pmde-weather-class (email and Telegram).
+// rule pmde-weather-class (email).
 const (
 	WeatherClassMinEventsPerDay = 6
 	WeatherClassMinStrikes      = 5   // median markets per event
@@ -37,11 +37,9 @@ type WeatherClass struct {
 	PerDay     float64 `json:"events_per_day"`
 	Strikes    float64 `json:"strikes_per_event"`
 
-	// The first-quoted market an hour after its first quote: bid and ask
-	// in bps (0 if none), and the spread (-1 unless both sides are there).
-	Bid1h    int `json:"bid_1h"`
-	Ask1h    int `json:"ask_1h"`
-	Spread1h int `json:"spread_1h"`
+	// The +1h follow-up it fired on: the first-quoted market, or, when
+	// that had closed, the series' event open then.
+	OneHour NewSeriesFollowUp `json:"one_hour"`
 
 	FirstQuote NewSeriesQuote            `json:"first_quote"`
 	Mechanical string                    `json:"mechanical"` // yes, no, n/a, or unknown (no opening recorded)
@@ -56,7 +54,10 @@ type WeatherClass struct {
 //   - events per day >= 6, from a profile that tells (listing or label);
 //   - a public settlement source (profile.PublicSource "yes");
 //   - an hour after the first quote, the first-quoted market's spread is
-//     wider than 5c, or it is not two-sided (one side, or none);
+//     wider than 5c, or it is not two-sided (one side, or none). If that
+//     market has closed by then (hourly events do), the series' event
+//     open at +1h is read instead: wide if its median two-sided spread is
+//     over 5c or none of its markets are two-sided (user, 2026-12-10);
 //   - median strikes per event >= 5.
 //
 // Whether the opening looked mechanical is reported, not required.
@@ -78,7 +79,11 @@ func CheckWeatherClass(q NewSeriesQuote, p *NewSeriesProfile, f1h *NewSeriesFoll
 		return "no +1h follow-up yet"
 	case f1h.Missed:
 		return "+1h follow-up missed"
-	case f1h.Spread >= 0 && f1h.Spread <= WeatherClassWideBps:
+	case f1h.Closed && f1h.OpenEvent == "":
+		return "event closed by +1h, no open event to read"
+	case f1h.Closed && f1h.OpenTwoSided > 0 && f1h.OpenMedianSpread <= WeatherClassWideBps:
+		return fmt.Sprintf("+1h: event closed, open event %s median spread %s", f1h.OpenEvent, cents(f1h.OpenMedianSpread))
+	case !f1h.Closed && f1h.Spread >= 0 && f1h.Spread <= WeatherClassWideBps:
 		return fmt.Sprintf("+1h spread %s", cents(f1h.Spread))
 	}
 	return ""
@@ -107,7 +112,7 @@ func NewWeatherClass(q NewSeriesQuote, p NewSeriesProfile, f1h NewSeriesFollowUp
 	return WeatherClass{
 		T: t.UnixMilli(), Series: q.Series, Title: q.Title, DetectedMs: q.DetectedMs,
 		PerDay: func() float64 { r, _ := weatherClassRate(p); return r }(), Strikes: p.StrikesPerEvent,
-		Bid1h: f1h.Bid, Ask1h: f1h.Ask, Spread1h: f1h.Spread,
+		OneHour: f1h,
 		FirstQuote: q, Mechanical: mechanical, Sources: p.Sources,
 		URL: "https://kalshi.com/markets/" + strings.ToLower(q.Series),
 	}
@@ -115,11 +120,17 @@ func NewWeatherClass(q NewSeriesQuote, p NewSeriesProfile, f1h NewSeriesFollowUp
 
 // metric is the alert's labels.
 func (w WeatherClass) metric() metrics.WeatherClassEntry {
+	f := w.OneHour
 	spread := "one-sided"
 	switch {
-	case w.Spread1h >= 0:
-		spread = cents(w.Spread1h)
-	case w.Bid1h == 0 && w.Ask1h == 0:
+	case f.Closed && f.OpenTwoSided > 0:
+		spread = fmt.Sprintf("%s median (first-quoted event closed; open event %s, %d of %d markets two-sided)",
+			cents(f.OpenMedianSpread), f.OpenEvent, f.OpenTwoSided, f.OpenMarkets)
+	case f.Closed:
+		spread = fmt.Sprintf("none two-sided (first-quoted event closed; open event %s, %d markets)", f.OpenEvent, f.OpenMarkets)
+	case f.Spread >= 0:
+		spread = cents(f.Spread)
+	case f.Bid == 0 && f.Ask == 0:
 		spread = "no quotes"
 	}
 	var src []string

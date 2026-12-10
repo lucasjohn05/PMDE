@@ -382,6 +382,53 @@ type NewSeriesFollowUp struct {
 	Markets      int `json:"markets"`
 	TwoSided     int `json:"two_sided"`
 	MedianSpread int `json:"median_spread"`
+
+	// Closed: the first-quoted market had closed when this was taken
+	// (Kalshi then shows bid 0, ask $1, no size). At +1h the series'
+	// event open at that moment is read as well, for the weather-class
+	// alert (user, 2026-12-10): OpenEvent ("" if none), its markets, how
+	// many are two-sided and their median spread (0 if none).
+	Closed           bool   `json:"closed,omitempty"`
+	OpenEvent        string `json:"open_event,omitempty"`
+	OpenMarkets      int    `json:"open_markets,omitempty"`
+	OpenTwoSided     int    `json:"open_two_sided,omitempty"`
+	OpenMedianSpread int    `json:"open_median_spread,omitempty"`
+}
+
+// marketClosed reports whether m no longer trades at t.
+func marketClosed(m kalshi.Market, t time.Time) bool {
+	switch m.Status {
+	case "closed", "determined", "disputed", "amended", "finalized", "settled":
+		return true
+	}
+	return !m.Close.IsZero() && !m.Close.After(t)
+}
+
+// ReadOpenEvent fills f's Open* fields from ms, a series' markets: the
+// open event closing soonest at t.
+func ReadOpenEvent(f *NewSeriesFollowUp, ms []kalshi.Market, t time.Time) {
+	byEvent := map[string][]kalshi.Market{}
+	var next time.Time
+	for _, m := range ms {
+		if marketClosed(m, t) || m.Open.After(t) || m.Event == f.Event {
+			continue
+		}
+		byEvent[m.Event] = append(byEvent[m.Event], m)
+		if f.OpenEvent == "" || m.Close.Before(next) || (m.Close.Equal(next) && m.Event < f.OpenEvent) {
+			f.OpenEvent, next = m.Event, m.Close
+		}
+	}
+	var spreads []float64
+	for _, m := range byEvent[f.OpenEvent] {
+		f.OpenMarkets++
+		if m.YesBid > 0 && m.YesAsk > 0 && m.YesBid < m.YesAsk {
+			f.OpenTwoSided++
+			spreads = append(spreads, float64(m.YesAsk-m.YesBid))
+		}
+	}
+	if len(spreads) > 0 {
+		f.OpenMedianSpread = int(math.Round(median(spreads)))
+	}
 }
 
 // FollowUp summarizes an event's markets for the follow-up of q.
@@ -396,6 +443,7 @@ func FollowUp(q NewSeriesQuote, event, offset string, due time.Time, ms []kalshi
 			spreads = append(spreads, float64(m.YesAsk-m.YesBid))
 		}
 		if m.Ticker == q.Market {
+			f.Closed = marketClosed(m, t)
 			f.Bid, f.Ask, f.BidSz, f.AskSz = m.YesBid, m.YesAsk, m.YesBidSz, m.YesAskSz
 			if two {
 				f.Spread = m.YesAsk - m.YesBid
@@ -804,8 +852,8 @@ func (t *Tracker) weatherClass(series string) {
 	t.weather[series] = w
 	t.mu.Unlock()
 	t.Metrics.SetWeatherClass(w.metric(), time.UnixMilli(w.T))
-	t.logf("opens: WEATHER-CLASS MARKET %s (%s): %s events a day, %g strikes, +1h spread %d bps, mechanical %s",
-		w.Series, w.Title, perDay(w.PerDay), w.Strikes, w.Spread1h, w.Mechanical)
+	t.logf("opens: WEATHER-CLASS MARKET %s (%s): %s events a day, %g strikes, +1h %s, mechanical %s",
+		w.Series, w.Title, perDay(w.PerDay), w.Strikes, w.metric().Spread1h, w.Mechanical)
 }
 
 // mechanical is the verdict on series' recorded opening, or "unknown"
@@ -881,6 +929,16 @@ func (t *Tracker) followUp(ctx context.Context, q NewSeriesQuote) {
 				return
 			}
 			f = FollowUp(q, event, o.Name, due, ms, t.now())
+			if o.Name == "1h" && f.Closed {
+				sm, err := t.REST.Markets(ctx, kalshi.MarketsQuery{Series: q.Series, Status: "open"})
+				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					t.logf("opens: follow-up %s 1h, open event: %v", q.Series, err)
+				}
+				ReadOpenEvent(&f, sm, t.now())
+			}
 		}
 		if err := storage.AppendLine(filepath.Join(t.Dir, newFollowUpsFile), f); err != nil {
 			t.logf("opens: %v", err)

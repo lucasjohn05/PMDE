@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,7 +109,7 @@ func TestWeatherClassReplay(t *testing.T) {
 	if err != nil || len(ws) != 1 || ws[0].Series != "KXPASS" {
 		t.Fatalf("fired: %+v %v", ws, err)
 	}
-	if w := ws[0]; w.Mechanical != "yes" || w.Spread1h != 800 || w.URL != "https://kalshi.com/markets/kxpass" || w.PerDay != 24 {
+	if w := ws[0]; w.Mechanical != "yes" || w.OneHour.Spread != 800 || w.URL != "https://kalshi.com/markets/kxpass" || w.PerDay != 24 {
 		t.Errorf("record %+v", w)
 	}
 	if n := testutil.CollectAndCount(reg, "opens_weather_class"); n != 1 {
@@ -184,5 +185,82 @@ func TestCheckWeatherClassEdges(t *testing.T) {
 		if got := CheckWeatherClass(NewSeriesQuote{}, c.p, c.f); got != c.want {
 			t.Errorf("%+v %+v: %q, want %q", c.f, c.p, got, c.want)
 		}
+	}
+}
+
+// An hourly series: its first-quoted event has closed by +1h (bid 0, ask
+// $1), so the series' event open then decides. Made (2c median): no
+// fire. Unmade (nothing two-sided): fires, once.
+func TestWeatherClassClosedEventReadsOpenEvent(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		openBook  string // the open event's books
+		wantFired bool
+		wantWhy   string
+	}{
+		{"made", `"yes_bid_dollars":"0.4800","yes_bid_size_fp":"20.00","yes_ask_dollars":"0.5000","yes_ask_size_fp":"20.00"`, false,
+			"+1h: event closed, open event KXHOUR-E2 median spread 2c"},
+		{"unmade", `"yes_bid_dollars":"0.0000","yes_bid_size_fp":"0.00","yes_ask_dollars":"0.0300","yes_ask_size_fp":"50.00"`, true, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			first := time.Date(2026, 12, 10, 15, 7, 0, 0, time.UTC)
+			rec := NewSeriesRecord{T: first.Add(-2 * time.Hour).UnixMilli(), Ticker: "KXHOUR", Title: "Hourly thing", Frequency: "hourly"}
+			p := NewSeriesProfile{T: first.UnixMilli(), Series: "KXHOUR", Title: rec.Title, Frequency: "hourly", Why: "followup-5m",
+				EventsPerDay: 24, From: "frequency", StrikesPerEvent: 6, PublicSource: "yes"}
+			q := NewSeriesQuote{T: first.UnixMilli(), Series: "KXHOUR", Title: rec.Title, DetectedMs: rec.T,
+				Market: "KXHOUR-E1-T1", Event: "KXHOUR-E1", OpenMs: first.Add(-7 * time.Minute).UnixMilli(), Bid: 4500, Ask: 5000}
+			for path, v := range map[string]any{newProfilesFile: p, newQuotesFile: q,
+				newFollowUpsFile: NewSeriesFollowUp{Series: "KXHOUR", Offset: "5m", Market: q.Market, Spread: 500}} {
+				if err := storage.AppendLine(filepath.Join(dir, path), v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var ms []string
+				if r.URL.Query().Get("event_ticker") == "KXHOUR-E1" {
+					for i := range 6 {
+						ms = append(ms, fmt.Sprintf(`{"ticker":"KXHOUR-E1-T%d","event_ticker":"KXHOUR-E1","status":"finalized",`+
+							`"open_time":"2026-12-10T15:00:00Z","close_time":"2026-12-10T16:00:00Z",`+
+							`"yes_bid_dollars":"0.0000","yes_bid_size_fp":"0.00","yes_ask_dollars":"1.0000","yes_ask_size_fp":"0.00"}`, i+1))
+					}
+				} else if r.URL.Query().Get("series_ticker") == "KXHOUR" && r.URL.Query().Get("status") == "open" {
+					for i := range 6 {
+						ms = append(ms, fmt.Sprintf(`{"ticker":"KXHOUR-E2-T%d","event_ticker":"KXHOUR-E2","status":"active",`+
+							`"open_time":"2026-12-10T16:00:00Z","close_time":"2026-12-10T17:00:00Z",%s}`, i+1, c.openBook))
+					}
+				}
+				fmt.Fprintf(w, `{"markets":[%s]}`, strings.Join(ms, ","))
+			}))
+			defer srv.Close()
+			clock := first.Add(time.Hour + 10*time.Second)
+			reg := prometheus.NewRegistry()
+			tr := &Tracker{REST: &kalshi.REST{Base: srv.URL, Interval: time.Nanosecond}, Dir: dir, Cfg: DefaultConfig(),
+				Metrics: metrics.NewOpens(reg), Now: func() time.Time { return clock },
+				Recent: func() []NewSeriesRecord { return []NewSeriesRecord{rec} }}
+			if err := tr.Load(); err != nil {
+				t.Fatal(err)
+			}
+			tr.Step(context.Background())
+			tr.Step(context.Background())
+			fs, _ := storage.ReadJSONL[NewSeriesFollowUp](filepath.Join(dir, newFollowUpsFile))
+			f := fs[len(fs)-1]
+			if f.Offset != "1h" || !f.Closed || f.OpenEvent != "KXHOUR-E2" || f.OpenMarkets != 6 {
+				t.Fatalf("+1h follow-up %+v", f)
+			}
+			if why := CheckWeatherClass(q, &p, &f); why != c.wantWhy {
+				t.Errorf("why %q, want %q", why, c.wantWhy)
+			}
+			ws, _ := readOptional[WeatherClass](filepath.Join(dir, weatherClassFile))
+			if (len(ws) == 1) != c.wantFired || len(ws) > 1 {
+				t.Fatalf("fired %+v, want fired=%v", ws, c.wantFired)
+			}
+			if c.wantFired {
+				want := "none two-sided (first-quoted event closed; open event KXHOUR-E2, 6 markets)"
+				if got := ws[0].metric().Spread1h; got != want {
+					t.Errorf("spread label %q, want %q", got, want)
+				}
+			}
+		})
 	}
 }

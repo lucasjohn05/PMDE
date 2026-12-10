@@ -236,19 +236,27 @@ or follow-ups update, and fires once per series
   is a guard: KXMEDIACOVER's 2 close times in 2028 gave it 36 a day.
 - a public settlement source;
 - an hour after the first quote, the first-quoted market is wider than
-  5c, or not two-sided;
+  5c, or not two-sided. If that market has closed by then, as hourly
+  events have, the follow-up also reads the series' event open at +1h,
+  and that decides: wide if its median two-sided spread is over 5c, or
+  none of its markets is two-sided. A closed market shows bid 0 and ask
+  $1, which would otherwise count as one-sided;
 - a median of at least 5 strikes per event.
 
 Whether the opening looked mechanical is reported in the alert but not
 required. A fired series is exposed as `opens_weather_class` for a day;
-the Grafana rule `pmde-weather-class` (severity critical) sends it by
-email and Telegram, titled "WEATHER-CLASS MARKET: <series> (<title>)".
+the Grafana rule `pmde-weather-class` (severity critical) emails it, to
+the pmde-email address, with the subject "WEATHER-CLASS MARKET: <series>
+(<title>)".
 Its contact point and rule are pushed by
 `deploy/monitoring/push_weather_class_rule.py`, which has a `--test`
 option. A restart evaluates nothing on its own, so a deploy doesn't fire
 for older series. Backtest on 12-10: none of the 43 series quoted in the
 previous 14 days would have fired; 6 of them had a +1h follow-up, which
-was first recorded on 12-09.
+was first recorded on 12-09. A positive control on the live hourly
+temperature series (12-10, 17:39Z) fired for Miami (median 5.5c on the
+open event) and not for NYC (2c) or LA (4c); Chicago fails on its
+source, which Kalshi lists only as "Kalshi".
 
 ## The bad-maker alert
 
