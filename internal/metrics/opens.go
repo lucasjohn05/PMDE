@@ -38,6 +38,7 @@ type Opens struct {
 
 	newSeriesQuoted *prometheus.GaugeVec
 	newSeriesDigest *prometheus.GaugeVec
+	weatherClass    *prometheus.GaugeVec
 
 	badMakerUntil *prometheus.GaugeVec
 	badMakerStat  *prometheus.GaugeVec
@@ -71,6 +72,15 @@ type DigestEntry struct {
 	Series, Title, EventsPerDay, Spread1h string
 	Mechanical, PublicSource, FirstQuote  string
 }
+
+// WeatherClassEntry is a series the weather-class alert fired for, as
+// opens_weather_class's labels: the alert's notification shows them.
+type WeatherClassEntry struct {
+	Series, Title, EventsPerDay, Strikes, Spread1h string
+	FirstQuote, Mechanical, Source, URL            string
+}
+
+var weatherClassLabels = []string{"series", "title", "events_per_day", "strikes", "spread_1h", "first_quote", "mechanical", "source", "url"}
 
 var digestLabels = []string{"rank", "series", "title", "events_per_day", "spread_1h", "mechanical", "public_source", "first_quote"}
 
@@ -133,6 +143,10 @@ func NewOpens(reg prometheus.Registerer) *Opens {
 			Name: "opens_new_series_digest",
 			Help: "The day's new-series digest: one series per new series first quoted in the digest's window, labelled with its rank and what it was ranked on; the value is the digest's Unix time. Shown for a few hours after the digest is written, for the digest email.",
 		}, digestLabels),
+		weatherClass: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "opens_weather_class",
+			Help: "A new series that met the weather-class criteria (>= 6 events a day, a public settlement source, the first-quoted market wider than 5c or one-sided an hour after its first quote, >= 5 strikes per event): the Unix time it fired, labelled with what it fired on. Shown for a day after, once per series.",
+		}, weatherClassLabels),
 		badMakerUntil: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "opens_bad_maker_alert_until_timestamp_seconds",
 			Help: "A bad-maker candidate from the last pmde-opens badmakers run: the Unix time until which its alert fires (a day before it may be notified again). thresholds is the rule it met.",
@@ -144,7 +158,7 @@ func NewOpens(reg prometheus.Registerer) *Opens {
 	}
 	reg.MustRegister(o.skipped, o.captures, o.markets, o.active, o.events, o.resyncs, o.scheduled,
 		o.watched, o.newSeries, o.rest, o.pollErrors, o.writerBlocked, o.newSeriesQuoted, o.newSeriesDigest,
-		o.badMakerUntil, o.badMakerStat)
+		o.weatherClass, o.badMakerUntil, o.badMakerStat)
 	// Every series that can be alerted on exists from the start.
 	for _, r := range skipReasons {
 		o.skipped.WithLabelValues(r)
@@ -273,6 +287,22 @@ func (o *Opens) SetDigest(es []DigestEntry, at time.Time) {
 	for _, e := range es {
 		o.newSeriesDigest.WithLabelValues(fmt.Sprintf("%02d", e.Rank), e.Series, e.Title, e.EventsPerDay, e.Spread1h,
 			e.Mechanical, e.PublicSource, e.FirstQuote).Set(float64(at.UnixMilli()) / 1000)
+	}
+}
+
+// SetWeatherClass exposes a series the weather-class alert fired for at at.
+func (o *Opens) SetWeatherClass(e WeatherClassEntry, at time.Time) {
+	if o == nil {
+		return
+	}
+	o.weatherClass.WithLabelValues(e.Series, e.Title, e.EventsPerDay, e.Strikes, e.Spread1h, e.FirstQuote,
+		e.Mechanical, e.Source, e.URL).Set(float64(at.UnixMilli()) / 1000)
+}
+
+// ForgetWeatherClass stops exposing series' weather-class alert.
+func (o *Opens) ForgetWeatherClass(series string) {
+	if o != nil {
+		o.weatherClass.DeletePartialMatch(prometheus.Labels{"series": series})
 	}
 }
 

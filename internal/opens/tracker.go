@@ -493,6 +493,11 @@ type Tracker struct {
 
 	late map[string]*lateCheck // event -> pending late-quote checks
 
+	// The weather-class alert's inputs and what it fired for.
+	quotes  map[string]NewSeriesQuote    // first quote per series, as of the last Step
+	oneHour map[string]NewSeriesFollowUp // +1h follow-up per series
+	weather map[string]WeatherClass      // series the alert fired for
+
 	snapDay string                               // the series snapshot sources was read from
 	sources map[string][]kalshi.SettlementSource // by series, from that snapshot
 }
@@ -643,8 +648,22 @@ func (t *Tracker) Load() error {
 	if err != nil {
 		return err
 	}
+	t.oneHour, t.quotes, t.weather = map[string]NewSeriesFollowUp{}, map[string]NewSeriesQuote{}, map[string]WeatherClass{}
 	for _, f := range fs {
 		t.followUps[f.Series+"|"+f.Offset] = true
+		if f.Offset == "1h" {
+			t.oneHour[f.Series] = f
+		}
+	}
+	ws, err := readOptional[WeatherClass](filepath.Join(t.Dir, weatherClassFile))
+	if err != nil {
+		return err
+	}
+	for _, w := range ws {
+		t.weather[w.Series] = w
+		if t.now().Sub(time.UnixMilli(w.T)) < weatherClassShown {
+			t.Metrics.SetWeatherClass(w.metric(), time.UnixMilli(w.T))
+		}
 	}
 	if err := t.loadLateLocked(t.now()); err != nil {
 		return err
@@ -697,6 +716,18 @@ func (t *Tracker) Step(ctx context.Context) {
 		t.logf("opens: tracker: %v", err)
 		return
 	}
+	t.mu.Lock()
+	for _, q := range quotes {
+		if _, ok := t.quotes[q.Series]; !ok {
+			t.quotes[q.Series] = q
+		}
+	}
+	for s, w := range t.weather {
+		if t.now().Sub(time.UnixMilli(w.T)) >= weatherClassShown {
+			t.Metrics.ForgetWeatherClass(s)
+		}
+	}
+	t.mu.Unlock()
 	for _, q := range quotes {
 		if ctx.Err() != nil {
 			return
@@ -736,6 +767,61 @@ func (t *Tracker) profile(ctx context.Context, s NewSeriesRecord, why string) {
 	if t.NewQuotes != nil && t.Single(s.Ticker) {
 		t.NewQuotes.Promote(s.Ticker, t.now())
 	}
+	t.weatherClass(s.Ticker)
+}
+
+// weatherClass evaluates series for the weather-class alert after its
+// profile or follow-ups changed, and fires it once if it qualifies.
+// Only updates trigger it: at startup nothing already recorded is
+// evaluated, so a deploy does not fire for old series.
+func (t *Tracker) weatherClass(series string) {
+	t.mu.Lock()
+	_, fired := t.weather[series]
+	q, quoted := t.quotes[series]
+	p, hasP := t.profiles[series]
+	f, hasF := t.oneHour[series]
+	t.mu.Unlock()
+	if fired || !quoted {
+		return
+	}
+	var pp *NewSeriesProfile
+	if hasP {
+		pp = &p
+	}
+	var ff *NewSeriesFollowUp
+	if hasF {
+		ff = &f
+	}
+	if why := CheckWeatherClass(q, pp, ff); why != "" {
+		return
+	}
+	w := NewWeatherClass(q, p, f, t.mechanical(series), t.now())
+	if err := storage.AppendLine(filepath.Join(t.Dir, weatherClassFile), w); err != nil {
+		t.logf("opens: %v", err)
+		return
+	}
+	t.mu.Lock()
+	t.weather[series] = w
+	t.mu.Unlock()
+	t.Metrics.SetWeatherClass(w.metric(), time.UnixMilli(w.T))
+	t.logf("opens: WEATHER-CLASS MARKET %s (%s): %s events a day, %g strikes, +1h spread %d bps, mechanical %s",
+		w.Series, w.Title, perDay(w.PerDay), w.Strikes, w.Spread1h, w.Mechanical)
+}
+
+// mechanical is the verdict on series' recorded opening, or "unknown"
+// (a late quote, found after the capture, has none).
+func (t *Tracker) mechanical(series string) string {
+	ops, err := readOptional[NewSeriesOpening](filepath.Join(t.Dir, newOpeningsFile))
+	if err != nil {
+		t.logf("opens: tracker: %v", err)
+	}
+	m := "unknown"
+	for _, o := range ops {
+		if o.Series == series {
+			m = o.Mechanical
+		}
+	}
+	return m
 }
 
 // snapshotSources is series' settlement sources in the latest series
@@ -802,8 +888,15 @@ func (t *Tracker) followUp(ctx context.Context, q NewSeriesQuote) {
 		}
 		t.mu.Lock()
 		t.followUps[key] = true
+		if o.Name == "1h" {
+			t.oneHour[q.Series] = f
+		}
+		if _, ok := t.quotes[q.Series]; !ok {
+			t.quotes[q.Series] = q
+		}
 		rec, has := t.profiles[q.Series]
 		t.mu.Unlock()
+		t.weatherClass(q.Series)
 		// Refresh the profile at +5m and +24h: a series quoted soon
 		// after it was detected may have listed little then.
 		if !f.Missed && (o.Name == "5m" || o.Name == "24h") {

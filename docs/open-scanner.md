@@ -224,6 +224,32 @@ with its own REST client at one request a second):
   The email's lines carry their rank; Grafana may list them in another
   order.
 
+## The weather-class alert
+
+A new series that looks like the hourly temperature markets did when
+Lesniak traded them. The tracker checks it each time the series' profile
+or follow-ups update, and fires once per series
+(`new_series_weather_class.jsonl`). All four conditions must hold:
+
+- at least 6 events a day. The rate comes from the listing when it rests
+  on at least 3 close times, otherwise from the frequency label. The 3
+  is a guard: KXMEDIACOVER's 2 close times in 2028 gave it 36 a day.
+- a public settlement source;
+- an hour after the first quote, the first-quoted market is wider than
+  5c, or not two-sided;
+- a median of at least 5 strikes per event.
+
+Whether the opening looked mechanical is reported in the alert but not
+required. A fired series is exposed as `opens_weather_class` for a day;
+the Grafana rule `pmde-weather-class` (severity critical) sends it by
+email and Telegram, titled "WEATHER-CLASS MARKET: <series> (<title>)".
+Its contact point and rule are pushed by
+`deploy/monitoring/push_weather_class_rule.py`, which has a `--test`
+option. A restart evaluates nothing on its own, so a deploy doesn't fire
+for older series. Backtest on 12-10: none of the 43 series quoted in the
+previous 14 days would have fired; 6 of them had a +1h follow-up, which
+was first recorded on 12-09.
+
 ## The bad-maker alert
 
 `pmde-opens badmakers` runs every day after the backfill (same cron
@@ -539,6 +565,7 @@ nothing the open capture, backfill or reports read.
 |---|---|---|
 | `series/<YYYY-MM-DD>.jsonl` | scan, `series` | Kalshi's whole series list, once per UTC day (about 16,000 series, 4MB), with each series' frequency, `fee_type` and `fee_multiplier`. |
 | `new_series.jsonl` | scan | One line per series that was in no earlier snapshot. |
+| `new_series_weather_class.jsonl` | scan | Series the weather-class alert fired for, with what it fired on. |
 | `late_checks.json` | scan | Pending late-quote checks (series, event, open, next check), rewritten atomically on each change. |
 | `new_series_quotes.jsonl` | scan | A new series' first qualifying quote, one line per series (with its event since 2026-12-09; `late` and `source` when a REST check after the window found it). |
 | `new_series_profiles.jsonl` | scan | New-series profiles: events a day and week, strikes per event, settlement sources and rules. Last line per series is current. |
@@ -603,6 +630,7 @@ built before its market's capture existed is rebuilt once.
 | `opens_writer_blocked_seconds_total` | Book goroutines blocked on the recorder's queue. |
 | `opens_new_series_quoted{series,title,market,bid,ask,bid_size,ask_size,spread_bps}` | A new series' first qualifying quote, for series listing 10+ events a day; the value is its Unix time. See "The new-series alert". |
 | `opens_new_series_digest{rank,series,title,events_per_day,spread_1h,mechanical,public_source,first_quote}` | The day's digest, for 3 hours after it is written; the value is its Unix time. |
+| `opens_weather_class{series,title,events_per_day,strikes,spread_1h,first_quote,mechanical,source,url}` | A series the weather-class alert fired for, for a day after; the value is when it fired. |
 | `opens_bad_maker_alert_until_timestamp_seconds{series,title,thresholds}`, `opens_bad_maker_stat{series,title,thresholds,stat}` | Bad-maker candidates from the last `badmakers` run, and their numbers. See "The bad-maker alert". |
 
 Apart from `opens_new_series_quoted` and the bad-maker pair, they
