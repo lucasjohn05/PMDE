@@ -261,10 +261,14 @@ Its contact point and rule are pushed by
 option. A restart evaluates nothing on its own, so a deploy doesn't fire
 for older series. Backtest on 12-10: none of the 43 series quoted in the
 previous 14 days would have fired; 6 of them had a +1h follow-up, which
-was first recorded on 12-09. A positive control on the live hourly
-temperature series (12-10, 17:39Z) fired for Miami (median 5.5c on the
-open event) and not for NYC (2c) or LA (4c); Chicago fails on its
-source, which Kalshi lists only as "Kalshi".
+was first recorded on 12-09. Positive control on the live hourly
+temperature series (12-10): all four labelled "hourly", 24 events a day
+from the label with 1-2 close times listed and from the listing with 3;
+every condition holds but the spread. That depends on the minute: a real
++1h follow-up lands about 7 minutes into the next hourly event. At
+18:08Z the open events' medians were 2-5c (no fire); at 17:39Z, Miami's
+was 5.5c (fire); at 18:00Z nothing was quoted yet (all fire). Expect a
+mature hourly series to fire now and then, on a slow opening hour.
 
 ## The bad-maker alert
 
