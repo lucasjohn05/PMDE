@@ -2,6 +2,8 @@ package opens
 
 import (
 	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -41,6 +43,11 @@ type WeatherClass struct {
 	// that had closed, the series' event open then.
 	OneHour NewSeriesFollowUp `json:"one_hour"`
 
+	// SourceNote says how the source condition was met when the listed
+	// sources did not show it: "public per the rules: <agency>", or
+	// "settlement source unknown, check rules".
+	SourceNote string `json:"source_note,omitempty"`
+
 	FirstQuote NewSeriesQuote            `json:"first_quote"`
 	Mechanical string                    `json:"mechanical"` // yes, no, n/a, or unknown (no opening recorded)
 	Sources    []kalshi.SettlementSource `json:"sources"`
@@ -52,7 +59,9 @@ type WeatherClass struct {
 // which criterion failed, "" when it qualifies. All four must hold:
 //
 //   - events per day >= 6, from a profile that tells (listing or label);
-//   - a public settlement source (profile.PublicSource "yes");
+//   - a public settlement source: listed (profile.PublicSource "yes"), or a
+//     public agency named in the primary rules; a source listed only as
+//     Kalshi, or blank, is "unknown" and passes too, noted in the email;
 //   - an hour after the first quote, the first-quoted market's spread is
 //     wider than 5c, or it is not two-sided (one side, or none). If that
 //     market has closed by then (hourly events do), the series' event
@@ -71,7 +80,7 @@ func CheckWeatherClass(q NewSeriesQuote, p *NewSeriesProfile, f1h *NewSeriesFoll
 		return "events per day unknown"
 	case rate < WeatherClassMinEventsPerDay:
 		return fmt.Sprintf("%s events a day (%s)", perDay(rate), from)
-	case p.PublicSource != "yes":
+	case !weatherClassPublic(*p).ok:
 		return "settlement source not public (" + p.PublicSource + ")"
 	case p.StrikesPerEvent < WeatherClassMinStrikes:
 		return fmt.Sprintf("%g strikes per event", p.StrikesPerEvent)
@@ -107,12 +116,67 @@ func weatherClassRate(p NewSeriesProfile) (float64, string) {
 	return p.EventsPerDay, p.From
 }
 
+// Public agencies named in a market's primary rules (user, 2026-12-10):
+// acronyms matched as written, names in any case. Synoptic Data is here
+// because it is what Kalshi's weather series list and settle on
+// (KXTEMPCHIHS lists only "Kalshi" but its rules name Synoptic Data).
+// Only rules_primary is scanned: rules_secondary of the weather markets
+// names NWS as a reference that is "not authoritative".
+var (
+	publicAcronyms = regexp.MustCompile(`\b(NWS|NOAA|USDA|BLS|EIA|AAA|FOMC|BEA|USGS|CDC|NASA|FRED|EPA|FAA)\b`)
+	publicNames    = regexp.MustCompile(`(?i)\b(National Weather Service|National Oceanic and Atmospheric|Department of Agriculture|` +
+		`Bureau of Labor Statistics|Energy Information Administration|Federal Reserve|Bureau of Economic Analysis|` +
+		`Census Bureau|Synoptic Data|American Automobile Association)\b`)
+)
+
+type sourceVerdict struct {
+	ok   bool
+	note string
+}
+
+// weatherClassPublic is the alert's settlement-source condition: a
+// public source listed; else a public agency named in the rules; else,
+// if the listed source is only Kalshi or blank, unknown - which still
+// passes, with a note for the email. A source listed and not public
+// (a paid data vendor) fails.
+func weatherClassPublic(p NewSeriesProfile) sourceVerdict {
+	if p.PublicSource == "yes" {
+		return sourceVerdict{ok: true}
+	}
+	if m := publicAcronyms.FindString(p.Rules); m != "" {
+		return sourceVerdict{true, "public per the rules: " + m}
+	}
+	if m := publicNames.FindString(p.Rules); m != "" {
+		return sourceVerdict{true, "public per the rules: " + m}
+	}
+	if onlyKalshiOrBlank(p.Sources) {
+		return sourceVerdict{true, "settlement source unknown, check rules"}
+	}
+	return sourceVerdict{}
+}
+
+// onlyKalshiOrBlank reports whether ss names no source beyond Kalshi.
+func onlyKalshiOrBlank(ss []kalshi.SettlementSource) bool {
+	for _, s := range ss {
+		u, err := url.Parse(strings.TrimSpace(s.URL))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		host := strings.ToLower(strings.TrimPrefix(u.Hostname(), "www."))
+		if host != "kalshi.com" && !strings.HasSuffix(host, ".kalshi.com") {
+			return false
+		}
+	}
+	return true
+}
+
 // NewWeatherClass is the record of a series that qualified, at t.
 func NewWeatherClass(q NewSeriesQuote, p NewSeriesProfile, f1h NewSeriesFollowUp, mechanical string, t time.Time) WeatherClass {
 	return WeatherClass{
 		T: t.UnixMilli(), Series: q.Series, Title: q.Title, DetectedMs: q.DetectedMs,
 		PerDay: func() float64 { r, _ := weatherClassRate(p); return r }(), Strikes: p.StrikesPerEvent,
-		OneHour: f1h,
+		OneHour:    f1h,
+		SourceNote: weatherClassPublic(p).note,
 		FirstQuote: q, Mechanical: mechanical, Sources: p.Sources,
 		URL: "https://kalshi.com/markets/" + strings.ToLower(q.Series),
 	}
@@ -143,6 +207,16 @@ func (w WeatherClass) metric() metrics.WeatherClassEntry {
 		Spread1h: spread,
 		FirstQuote: fmt.Sprintf("%s %s x %s / %s x %s%s", q.Market, cents(q.Bid), centi(q.BidSz), cents(q.Ask), centi(q.AskSz),
 			lateNote(q)),
-		Mechanical: w.Mechanical, Source: strings.Join(src, "; "), URL: w.URL,
+		Mechanical: w.Mechanical, Source: sourceLabel(strings.Join(src, "; "), w.SourceNote), URL: w.URL,
 	}
+}
+
+func sourceLabel(listed, note string) string {
+	switch {
+	case note == "":
+		return listed
+	case listed == "":
+		return note
+	}
+	return listed + " (" + note + ")"
 }

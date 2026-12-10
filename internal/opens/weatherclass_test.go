@@ -48,6 +48,8 @@ func TestWeatherClassReplay(t *testing.T) {
 			EventsPerDay: c.perDay, From: "listing", CloseTimes: 24, StrikesPerEvent: c.strikes, PublicSource: c.public}
 		if c.public == "yes" {
 			p.Sources = public
+		} else {
+			p.Sources = []kalshi.SettlementSource{{Name: "Bloomberg", URL: "https://www.bloomberg.com/"}}
 		}
 		q := NewSeriesQuote{T: first.UnixMilli(), Series: c.series, Title: rec.Title, DetectedMs: rec.T,
 			Market: c.series + "-E1-T1", Event: c.series + "-E1", OpenMs: first.Add(-5 * time.Second).UnixMilli(),
@@ -86,6 +88,9 @@ func TestWeatherClassReplay(t *testing.T) {
 		}
 		var p *NewSeriesProfile
 		p = &NewSeriesProfile{EventsPerDay: c.perDay, From: "listing", CloseTimes: 24, PublicSource: c.public, StrikesPerEvent: c.strikes}
+		if c.public != "yes" {
+			p.Sources = []kalshi.SettlementSource{{Name: "Bloomberg", URL: "https://www.bloomberg.com/"}}
+		}
 		if got := CheckWeatherClass(NewSeriesQuote{}, p, f); got != c.want {
 			t.Errorf("%s: CheckWeatherClass %q, want %q", c.series, got, c.want)
 		}
@@ -262,5 +267,41 @@ func TestWeatherClassClosedEventReadsOpenEvent(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The source condition: listed public; else a public agency in the
+// primary rules; else Kalshi-only or blank is unknown and passes with a
+// note; a paid vendor fails.
+func TestWeatherClassPublic(t *testing.T) {
+	kalshiOnly := []kalshi.SettlementSource{{Name: "Kalshi", URL: "https://kalshi.com"}}
+	paid := []kalshi.SettlementSource{{Name: "Bloomberg", URL: "https://www.bloomberg.com/"}}
+	chicago := "If the temperature recorded at Chicago Metro Area for Dec 10, 2026 at 1 PM EST as reported by Synoptic Data, is above 42.99°, then the market resolves to Yes."
+	for _, c := range []struct {
+		name string
+		p    NewSeriesProfile
+		ok   bool
+		note string
+	}{
+		{"listed public", NewSeriesProfile{PublicSource: "yes"}, true, ""},
+		{"KXTEMPCHIHS: Kalshi listed, rules name Synoptic Data", NewSeriesProfile{PublicSource: "no", Sources: kalshiOnly, Rules: chicago},
+			true, "public per the rules: Synoptic Data"},
+		{"Kalshi listed, rules name NWS", NewSeriesProfile{PublicSource: "no", Sources: kalshiOnly,
+			Rules: "Resolves on the NWS Daily Climate Report."}, true, "public per the rules: NWS"},
+		{"paid listed, rules name BLS", NewSeriesProfile{PublicSource: "no", Sources: paid, Rules: "as first released by the BLS"},
+			true, "public per the rules: BLS"},
+		{"Kalshi listed, nothing in rules", NewSeriesProfile{PublicSource: "no", Sources: kalshiOnly, Rules: "Resolves Yes if it happens."},
+			true, "settlement source unknown, check rules"},
+		{"blank", NewSeriesProfile{PublicSource: "unknown"}, true, "settlement source unknown, check rules"},
+		{"paid, nothing in rules", NewSeriesProfile{PublicSource: "no", Sources: paid, Rules: "Per the Bloomberg terminal."}, false, ""},
+		{"acronym inside a word does not count", NewSeriesProfile{PublicSource: "no", Sources: paid, Rules: "The BLSX index."}, false, ""},
+	} {
+		if v := weatherClassPublic(c.p); v.ok != c.ok || v.note != c.note {
+			t.Errorf("%s: %+v, want ok %v note %q", c.name, v, c.ok, c.note)
+		}
+	}
+	w := WeatherClass{Sources: kalshiOnly, SourceNote: "settlement source unknown, check rules"}
+	if got := w.metric().Source; got != "Kalshi https://kalshi.com (settlement source unknown, check rules)" {
+		t.Errorf("source label %q", got)
 	}
 }

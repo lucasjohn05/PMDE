@@ -234,7 +234,15 @@ or follow-ups update, and fires once per series
 - at least 6 events a day. The rate comes from the listing when it rests
   on at least 3 close times, otherwise from the frequency label. The 3
   is a guard: KXMEDIACOVER's 2 close times in 2028 gave it 36 a day.
-- a public settlement source;
+- a public settlement source: one listed; or, failing that, a public
+  agency named in the market's primary rules (NWS, NOAA, USDA, BLS, EIA,
+  AAA, the Federal Reserve, Synoptic Data and others), since KXTEMPCHIHS
+  lists only "Kalshi" but its rules name Synoptic Data. A source listed
+  only as Kalshi, or blank, is "unknown": it passes, and the email says
+  "settlement source unknown, check rules". Only a listed paid vendor
+  (Bloomberg, LSEG, S&P, OPIS, ...) fails. The secondary rules aren't
+  scanned, because the weather markets' secondary rules name NWS as a
+  reference that is "not authoritative";
 - an hour after the first quote, the first-quoted market is wider than
   5c, or not two-sided. If that market has closed by then, as hourly
   events have, the follow-up also reads the series' event open at +1h,
