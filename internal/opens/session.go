@@ -52,7 +52,11 @@ const (
 // their own.
 //
 // Each recording runs until the latest close_time of its markets plus
-// sessionGrace. Recovery is the EventClient's: a seq gap, a dropped
+// sessionGrace, or until Kalshi has closed every one of its markets,
+// whichever is first: a bucket event that is decided early (the gas
+// state events, a week's close_time, finalized hours in) ends at the
+// first poll that finds it closed, instead of holding its connection
+// to sessionMax. Recovery is the EventClient's: a seq gap, a dropped
 // message or a lost connection gives every rung a stale record and a
 // fresh snapshot after the reconnect, so a book is never read across a
 // hole.
@@ -71,9 +75,15 @@ type Sessions struct {
 	grace time.Duration // test hook; overrides sessionGrace
 
 	mu     sync.Mutex
-	active map[string]bool // market tickers being recorded
-	n      int             // recordings running
+	active map[string]bool      // market tickers being recorded
+	runs   map[*sessionRun]bool // recordings running
 	wg     sync.WaitGroup
+}
+
+// sessionRun is a recording in flight, and how to end it early.
+type sessionRun struct {
+	g      sessionGroup
+	cancel context.CancelFunc
 }
 
 func (s *Sessions) now() time.Time {
@@ -126,11 +136,69 @@ func (s *Sessions) PollOnce(ctx context.Context) {
 		if failed {
 			continue
 		}
+		s.endClosed(ctx, series, markets, now)
 		s.mu.Lock()
 		groups := sessionGroups(series, markets, s.active, now, 2*s.Poll, cmp.Or(s.grace, sessionGrace))
 		s.mu.Unlock()
 		for _, g := range groups {
 			s.start(ctx, g)
+		}
+	}
+}
+
+// endClosed ends the recordings of series that Kalshi closed before
+// their close_time. A recording none of whose markets is in listed (the
+// series' open and unopened markets, just fetched) is checked market by
+// market; it is ended only if Kalshi returns every one of its markets
+// and every one is closed (closed, determined, finalized, ...), so a
+// listing that came back short ends nothing. A recording past its
+// latest close_time is left to its deadline.
+func (s *Sessions) endClosed(ctx context.Context, series string, listed []kalshi.Market, now time.Time) {
+	in := make(map[string]bool, len(listed))
+	for _, m := range listed {
+		in[m.Ticker] = true
+	}
+	var gone []*sessionRun
+	s.mu.Lock()
+	for r := range s.runs {
+		if r.g.Series != series || !now.Before(r.g.Close()) {
+			continue
+		}
+		if !slices.ContainsFunc(r.g.Markets, func(m kalshi.Market) bool { return in[m.Ticker] }) {
+			gone = append(gone, r)
+		}
+	}
+	s.mu.Unlock()
+	slices.SortFunc(gone, func(a, b *sessionRun) int { return cmp.Compare(a.g.Event, b.g.Event) })
+	for _, r := range gone {
+		tickers := make([]string, 0, len(r.g.Markets))
+		for _, m := range r.g.Markets {
+			tickers = append(tickers, m.Ticker)
+		}
+		ms, err := s.REST.Markets(ctx, kalshi.MarketsQuery{Tickers: tickers})
+		if err != nil {
+			if ctx.Err() == nil {
+				s.logf("sessions: %s: checking its markets' status: %v", r.g.Event, err)
+			}
+			continue
+		}
+		status := map[string]string{}
+		for _, m := range ms {
+			if marketClosed(m, now) {
+				status[m.Ticker] = m.Status
+			}
+		}
+		closed := true
+		for _, t := range tickers {
+			if _, ok := status[t]; !ok {
+				closed = false
+				break
+			}
+		}
+		if closed {
+			s.logf("sessions: %s closed by Kalshi (%s) before its close_time %s: ending its recording",
+				r.g.Event, status[tickers[0]], r.g.Close().UTC().Format(time.RFC3339))
+			r.cancel()
 		}
 	}
 }
@@ -141,6 +209,17 @@ type sessionGroup struct {
 	Event   string
 	Markets []kalshi.Market // by ticker
 	Until   time.Time       // when the recording stops
+}
+
+// Close is the latest close_time of g's markets.
+func (g sessionGroup) Close() time.Time {
+	var c time.Time
+	for _, m := range g.Markets {
+		if m.Close.After(c) {
+			c = m.Close
+		}
+	}
+	return c
 }
 
 // sessionGroups picks the markets to start recording at now: those of
@@ -188,15 +267,17 @@ func sessionGroups(series string, markets []kalshi.Market, active map[string]boo
 func (s *Sessions) start(ctx context.Context, g sessionGroup) {
 	s.mu.Lock()
 	if s.active == nil {
-		s.active = map[string]bool{}
+		s.active, s.runs = map[string]bool{}, map[*sessionRun]bool{}
 	}
-	if s.n >= maxSessionRecordings {
+	if len(s.runs) >= maxSessionRecordings {
 		s.mu.Unlock()
 		s.logf("sessions: %s (%d market(s)) not started: %d recordings running; retrying next poll",
 			g.Event, len(g.Markets), maxSessionRecordings)
 		return
 	}
-	s.n++
+	rctx, cancel := context.WithCancel(ctx)
+	run := &sessionRun{g: g, cancel: cancel}
+	s.runs[run] = true
 	for _, m := range g.Markets {
 		s.active[m.Ticker] = true
 	}
@@ -204,21 +285,22 @@ func (s *Sessions) start(ctx context.Context, g sessionGroup) {
 	s.logf("sessions: recording %s (%d market(s)) until %s", g.Event, len(g.Markets), g.Until.UTC().Format(time.RFC3339))
 	s.wg.Go(func() {
 		defer func() {
+			cancel()
 			s.mu.Lock()
-			s.n--
+			delete(s.runs, run)
 			for _, m := range g.Markets {
 				delete(s.active, m.Ticker)
 			}
 			s.mu.Unlock()
 		}()
-		s.record(ctx, g)
+		s.record(ctx, rctx, g)
 	})
 }
 
 // record runs one session recording: one connection, one subscription
-// naming every market of g, until g.Until. It ends with a line per
-// market in sessions.jsonl.
-func (s *Sessions) record(ctx context.Context, g sessionGroup) {
+// naming every market of g, until g.Until or until run (ctx's child) is
+// cancelled. It ends with a line per market in sessions.jsonl.
+func (s *Sessions) record(ctx, run context.Context, g sessionGroup) {
 	start := s.now()
 	type state struct {
 		o                Opening
@@ -235,7 +317,7 @@ func (s *Sessions) record(ctx context.Context, g sessionGroup) {
 			OpenMs: m.Open.UnixMilli(), StartMs: start.UnixMilli(), Rungs: len(g.Markets),
 		}}
 	}
-	rctx, cancel := context.WithDeadline(ctx, g.Until)
+	rctx, cancel := context.WithDeadline(run, g.Until)
 	defer cancel()
 	client := &kalshi.EventClient{
 		URL:     s.URL,

@@ -61,6 +61,8 @@ type sessionKalshi struct {
 	mu       sync.Mutex
 	open     []string // market JSON
 	unopened []string
+	byTicker map[string]string // market JSON for a tickers= query
+	tickerQs int               // tickers= queries served
 }
 
 func (f *sessionKalshi) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +73,16 @@ func (f *sessionKalshi) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ms []string
+	if ts := r.URL.Query().Get("tickers"); ts != "" {
+		f.tickerQs++
+		for _, t := range strings.Split(ts, ",") {
+			if m, ok := f.byTicker[t]; ok {
+				ms = append(ms, m)
+			}
+		}
+		fmt.Fprintf(w, `{"cursor":"","markets":[%s]}`, strings.Join(ms, ","))
+		return
+	}
 	switch r.URL.Query().Get("status") {
 	case "open":
 		ms = f.open
@@ -185,5 +197,124 @@ func TestParseConfigSessions(t *testing.T) {
 		if _, err := ParseConfig([]byte(bad)); err == nil {
 			t.Errorf("no error for %q", bad)
 		}
+	}
+}
+
+// A bucket event closed early by Kalshi (its close_time a week off) ends
+// its recording at the next poll that finds it closed, and frees its
+// connection. A market missing from the listing but still active per
+// Kalshi, or one Kalshi does not return, keeps recording.
+func TestSessionsEndWhenKalshiClosesEarly(t *testing.T) {
+	const event = "KXAAAGASCDIL-26DEC11"
+	tickers := []string{event + "-3.0", event + "-3.1"}
+	now := time.Now()
+	weekOff := now.Add(7 * 24 * time.Hour)
+	market := func(ticker, status string) string {
+		return strings.Replace(sessionMarketJSON(ticker, event, now.Add(-time.Hour), weekOff),
+			`"status":"active"`, fmt.Sprintf(`"status":%q`, status), 1)
+	}
+	fake := &sessionKalshi{open: []string{market(tickers[0], "active"), market(tickers[1], "active")}}
+	rest := httptest.NewServer(fake)
+	defer rest.Close()
+	v := &wsVenue{script: func(conn *websocket.Conn, ts []string) {
+		var msgs [][]byte
+		for i, tk := range ts {
+			msgs = append(msgs, []byte(fmt.Sprintf(`{"type":"orderbook_snapshot","sid":1,"seq":%d,"msg":{"market_ticker":%q,"yes_dollars_fp":[["0.4100","3.00"]],"no_dollars_fp":[["0.5800","10.00"]]}}`, i+1, tk)))
+		}
+		wsSend(conn, msgs...)
+	}}
+	ws := httptest.NewServer(v)
+	defer ws.Close()
+
+	dir := t.TempDir()
+	rec := NewRecorder(dir, nil, nil)
+	var logMu sync.Mutex
+	var logs []string
+	s := &Sessions{
+		REST:     &kalshi.REST{Base: rest.URL, Interval: time.Nanosecond, MaxRetries: 1},
+		URL:      "ws" + strings.TrimPrefix(ws.URL, "http"),
+		Series:   []string{"KXAAAGASCDIL"},
+		Poll:     time.Hour, // polled by hand below
+		Recorder: rec,
+		Dir:      dir,
+		Logf: func(f string, a ...any) {
+			logMu.Lock()
+			logs = append(logs, fmt.Sprintf(f, a...))
+			logMu.Unlock()
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	recDone := make(chan struct{})
+	go func() { defer close(recDone); rec.Run(ctx) }()
+	running := func() int {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.runs)
+	}
+	ended := func() bool {
+		_, err := os.Stat(filepath.Join(dir, sessionsFile))
+		return err == nil
+	}
+
+	s.PollOnce(ctx)
+	waitFor(t, 5*time.Second, "the subscription", func() bool { return len(v.subscriptions()) == 1 })
+
+	// Gone from the listing, but Kalshi returns only one of the two
+	// markets: not ended.
+	fake.mu.Lock()
+	fake.open = nil
+	fake.byTicker = map[string]string{tickers[0]: market(tickers[0], "finalized")}
+	fake.mu.Unlock()
+	s.PollOnce(ctx)
+	// Gone from the listing, both returned, one still active: not ended.
+	fake.mu.Lock()
+	fake.byTicker[tickers[1]] = market(tickers[1], "active")
+	fake.mu.Unlock()
+	s.PollOnce(ctx)
+	time.Sleep(200 * time.Millisecond)
+	if ended() || running() != 1 {
+		t.Fatalf("recording ended with a market not shown closed (running %d)", running())
+	}
+
+	// Both closed: the next poll ends it.
+	fake.mu.Lock()
+	fake.byTicker[tickers[1]] = market(tickers[1], "closed")
+	fake.mu.Unlock()
+	s.PollOnce(ctx)
+	waitFor(t, 5*time.Second, "the recording to end", ended)
+	s.wg.Wait()
+	if n := running(); n != 0 {
+		t.Errorf("%d recordings still running", n)
+	}
+	s.PollOnce(ctx) // not listed open: nothing restarts, nothing is checked
+	fake.mu.Lock()
+	if fake.tickerQs != 3 {
+		t.Errorf("%d tickers= queries, want 3 (one per poll that found it unlisted while it ran)", fake.tickerQs)
+	}
+	fake.mu.Unlock()
+	cancel()
+	<-recDone
+
+	if n := len(v.subscriptions()); n != 1 {
+		t.Errorf("%d subscriptions, want 1", n)
+	}
+	caps, err := storage.ReadJSONL[CaptureRecord](filepath.Join(dir, sessionsFile))
+	if err != nil || len(caps) != 2 {
+		t.Fatalf("sessions.jsonl: %+v, %v", caps, err)
+	}
+	if end := time.UnixMilli(caps[0].EndMs); end.After(now.Add(time.Minute)) {
+		t.Errorf("recording ended at %v, want right after the poll", end)
+	}
+	logMu.Lock()
+	defer logMu.Unlock()
+	found := false
+	for _, l := range logs {
+		if strings.Contains(l, event+" closed by Kalshi") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no 'closed by Kalshi' log line in %q", logs)
 	}
 }
