@@ -22,7 +22,7 @@ SUMMARY = "\U0001F6A8 WEATHER-CLASS MARKET: {{ $labels.series }} ({{ $labels.tit
 DESCRIPTION = (
     "Events per day: {{ $labels.events_per_day }}\n"
     "Strikes per event (median): {{ $labels.strikes }}\n"
-    "Spread an hour after the first quote: {{ $labels.spread_1h }}\n"
+    "Spread 15 min after the first quote: {{ $labels.spread_15m }}\n"
     "First quote: {{ $labels.first_quote }}\n"
     "Opening looked mechanical: {{ $labels.mechanical }}\n"
     "Settlement source: {{ $labels.source }}\n"
@@ -87,7 +87,7 @@ def test():
             "description": "TEST ONLY: a test of the pmde-weather-class alert. Nothing has fired; "
                            "the values below are made up.\n\n"
                            "Events per day: 24\nStrikes per event (median): 6\n"
-                           "Spread an hour after the first quote: 12c\n"
+                           "Spread 15 min after the first quote: 12c\n"
                            "First quote: KXTESTWEATHER-26DEC10H15-T40 40c x 25 / 50c x 25\n"
                            "Opening looked mechanical: no\nSettlement source: NWS https://www.weather.gov/\n"
                            "Market: https://kalshi.com/markets/kxtempnychs",

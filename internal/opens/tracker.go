@@ -384,12 +384,14 @@ type NewSeriesFollowUp struct {
 	MedianSpread int `json:"median_spread"`
 
 	// Closed: the first-quoted market had closed when this was taken
-	// (Kalshi then shows bid 0, ask $1, no size). At +1h the series'
-	// event open at that moment is read as well, for the weather-class
-	// alert (user, 2026-12-10): OpenEvent ("" if none), its markets, how
-	// many are two-sided and their median spread (0 if none).
+	// (Kalshi then shows bid 0, ask $1, no size). At the weather-class
+	// alert's +15m the series' event open at that moment is read as well
+	// (user, 2026-12-10): OpenEvent ("" if none), when it opened, its
+	// markets, how many are two-sided and their median spread (0 if
+	// none).
 	Closed           bool   `json:"closed,omitempty"`
 	OpenEvent        string `json:"open_event,omitempty"`
+	OpenEventOpenMs  int64  `json:"open_event_open_ms,omitempty"`
 	OpenMarkets      int    `json:"open_markets,omitempty"`
 	OpenTwoSided     int    `json:"open_two_sided,omitempty"`
 	OpenMedianSpread int    `json:"open_median_spread,omitempty"`
@@ -420,6 +422,9 @@ func ReadOpenEvent(f *NewSeriesFollowUp, ms []kalshi.Market, t time.Time) {
 	}
 	var spreads []float64
 	for _, m := range byEvent[f.OpenEvent] {
+		if ms := m.Open.UnixMilli(); f.OpenEventOpenMs == 0 || ms < f.OpenEventOpenMs {
+			f.OpenEventOpenMs = ms
+		}
 		f.OpenMarkets++
 		if m.YesBid > 0 && m.YesAsk > 0 && m.YesBid < m.YesAsk {
 			f.OpenTwoSided++
@@ -543,7 +548,7 @@ type Tracker struct {
 
 	// The weather-class alert's inputs and what it fired for.
 	quotes  map[string]NewSeriesQuote    // first quote per series, as of the last Step
-	oneHour map[string]NewSeriesFollowUp // +1h follow-up per series
+	at15m   map[string]NewSeriesFollowUp // +15m follow-up per series
 	weather map[string]WeatherClass      // series the alert fired for
 
 	snapDay string                               // the series snapshot sources was read from
@@ -696,11 +701,11 @@ func (t *Tracker) Load() error {
 	if err != nil {
 		return err
 	}
-	t.oneHour, t.quotes, t.weather = map[string]NewSeriesFollowUp{}, map[string]NewSeriesQuote{}, map[string]WeatherClass{}
+	t.at15m, t.quotes, t.weather = map[string]NewSeriesFollowUp{}, map[string]NewSeriesQuote{}, map[string]WeatherClass{}
 	for _, f := range fs {
 		t.followUps[f.Series+"|"+f.Offset] = true
-		if f.Offset == "1h" {
-			t.oneHour[f.Series] = f
+		if f.Offset == weatherSpreadOffset {
+			t.at15m[f.Series] = f
 		}
 	}
 	ws, err := readOptional[WeatherClass](filepath.Join(t.Dir, weatherClassFile))
@@ -781,6 +786,7 @@ func (t *Tracker) Step(ctx context.Context) {
 			return
 		}
 		t.followUp(ctx, q)
+		t.weatherSpread(ctx, q)
 	}
 	if err := t.digest(quotes); err != nil {
 		t.logf("opens: digest: %v", err)
@@ -821,15 +827,18 @@ func (t *Tracker) profile(ctx context.Context, s NewSeriesRecord, why string) {
 // weatherClass evaluates series for the weather-class alert after its
 // profile or follow-ups changed, and fires it once if it qualifies.
 // Only updates trigger it: at startup nothing already recorded is
-// evaluated, so a deploy does not fire for old series.
+// evaluated, so a deploy does not fire for old series. Only a series
+// still new (detected within Cfg.NewSeriesFor) is evaluated: a late
+// follow-up or profile refresh of one quoted near the end of its window
+// does not fire after it.
 func (t *Tracker) weatherClass(series string) {
 	t.mu.Lock()
 	_, fired := t.weather[series]
 	q, quoted := t.quotes[series]
 	p, hasP := t.profiles[series]
-	f, hasF := t.oneHour[series]
+	f, hasF := t.at15m[series]
 	t.mu.Unlock()
-	if fired || !quoted {
+	if fired || !quoted || !t.stillNew(q) {
 		return
 	}
 	var pp *NewSeriesProfile
@@ -853,7 +862,69 @@ func (t *Tracker) weatherClass(series string) {
 	t.mu.Unlock()
 	t.Metrics.SetWeatherClass(w.metric(), time.UnixMilli(w.T))
 	t.logf("opens: WEATHER-CLASS MARKET %s (%s): %s events a day, %g strikes, +1h %s, mechanical %s",
-		w.Series, w.Title, perDay(w.PerDay), w.Strikes, w.metric().Spread1h, w.Mechanical)
+		w.Series, w.Title, perDay(w.PerDay), w.Strikes, w.metric().Spread15m, w.Mechanical)
+}
+
+// stillNew reports whether q's series is within Cfg.NewSeriesFor of its
+// detection (always, with no NewSeriesFor set).
+func (t *Tracker) stillNew(q NewSeriesQuote) bool {
+	return t.Cfg.NewSeriesFor <= 0 || t.now().Sub(time.UnixMilli(q.DetectedMs)) <= t.Cfg.NewSeriesFor
+}
+
+// weatherSpread takes the weather-class alert's spread follow-up of q,
+// WeatherClassSpreadAfter after its first quote, for a series still new
+// whose profile shows at least WeatherClassMinEventsPerDay events a day.
+// If the first-quoted market has closed, the series' open event is read
+// once it has been open WeatherClassSpreadAfter: until then this returns
+// and the next Step tries again. Nothing is recorded for a series that
+// does not qualify by then, or past followUpGiveUp.
+func (t *Tracker) weatherSpread(ctx context.Context, q NewSeriesQuote) {
+	now := t.now()
+	due := time.UnixMilli(q.T).Add(WeatherClassSpreadAfter)
+	t.mu.Lock()
+	done := t.followUps[q.Series+"|"+weatherSpreadOffset]
+	p, hasP := t.profiles[q.Series]
+	t.mu.Unlock()
+	if done || !hasP || now.Before(due) || now.Sub(due) > followUpGiveUp || !t.stillNew(q) {
+		return
+	}
+	if rate, from := weatherClassRate(p); from == "" || rate < WeatherClassMinEventsPerDay {
+		return
+	}
+	event := cmp.Or(q.Event, eventOfMarket(q.Market))
+	ms, err := t.REST.Markets(ctx, kalshi.MarketsQuery{Event: event})
+	if err != nil {
+		if ctx.Err() == nil {
+			t.logf("opens: follow-up %s %s: %v", q.Series, weatherSpreadOffset, err)
+		}
+		return
+	}
+	f := FollowUp(q, event, weatherSpreadOffset, due, ms, now)
+	if f.Closed {
+		sm, err := t.REST.Markets(ctx, kalshi.MarketsQuery{Series: q.Series, Status: "open"})
+		if err != nil {
+			if ctx.Err() == nil {
+				t.logf("opens: follow-up %s %s, open event: %v", q.Series, weatherSpreadOffset, err)
+			}
+			return
+		}
+		ReadOpenEvent(&f, sm, now)
+		if f.OpenEvent != "" && now.Sub(time.UnixMilli(f.OpenEventOpenMs)) < WeatherClassSpreadAfter {
+			return // the open event is too young to read yet
+		}
+	}
+	if err := storage.AppendLine(filepath.Join(t.Dir, newFollowUpsFile), f); err != nil {
+		t.logf("opens: %v", err)
+		return
+	}
+	t.mu.Lock()
+	t.followUps[q.Series+"|"+weatherSpreadOffset] = true
+	t.at15m[q.Series] = f
+	if _, ok := t.quotes[q.Series]; !ok {
+		t.quotes[q.Series] = q
+	}
+	t.mu.Unlock()
+	t.weatherClass(q.Series)
 }
 
 // mechanical is the verdict on series' recorded opening, or "unknown"
@@ -929,16 +1000,6 @@ func (t *Tracker) followUp(ctx context.Context, q NewSeriesQuote) {
 				return
 			}
 			f = FollowUp(q, event, o.Name, due, ms, t.now())
-			if o.Name == "1h" && f.Closed {
-				sm, err := t.REST.Markets(ctx, kalshi.MarketsQuery{Series: q.Series, Status: "open"})
-				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
-					t.logf("opens: follow-up %s 1h, open event: %v", q.Series, err)
-				}
-				ReadOpenEvent(&f, sm, t.now())
-			}
 		}
 		if err := storage.AppendLine(filepath.Join(t.Dir, newFollowUpsFile), f); err != nil {
 			t.logf("opens: %v", err)
@@ -946,9 +1007,6 @@ func (t *Tracker) followUp(ctx context.Context, q NewSeriesQuote) {
 		}
 		t.mu.Lock()
 		t.followUps[key] = true
-		if o.Name == "1h" {
-			t.oneHour[q.Series] = f
-		}
 		if _, ok := t.quotes[q.Series]; !ok {
 			t.quotes[q.Series] = q
 		}

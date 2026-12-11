@@ -951,7 +951,7 @@ groups:
             description: |-
                 Events per day: {{ $labels.events_per_day }}
                 Strikes per event (median): {{ $labels.strikes }}
-                Spread an hour after the first quote: {{ $labels.spread_1h }}
+                Spread 15 min after the first quote: {{ $labels.spread_15m }}
                 First quote: {{ $labels.first_quote }}
                 Opening looked mechanical: {{ $labels.mechanical }}
                 Settlement source: {{ $labels.source }}

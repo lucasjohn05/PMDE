@@ -76,11 +76,11 @@ type DigestEntry struct {
 // WeatherClassEntry is a series the weather-class alert fired for, as
 // opens_weather_class's labels: the alert's notification shows them.
 type WeatherClassEntry struct {
-	Series, Title, EventsPerDay, Strikes, Spread1h string
-	FirstQuote, Mechanical, Source, URL            string
+	Series, Title, EventsPerDay, Strikes, Spread15m string
+	FirstQuote, Mechanical, Source, URL             string
 }
 
-var weatherClassLabels = []string{"series", "title", "events_per_day", "strikes", "spread_1h", "first_quote", "mechanical", "source", "url"}
+var weatherClassLabels = []string{"series", "title", "events_per_day", "strikes", "spread_15m", "first_quote", "mechanical", "source", "url"}
 
 var digestLabels = []string{"rank", "series", "title", "events_per_day", "spread_1h", "mechanical", "public_source", "first_quote"}
 
@@ -295,7 +295,7 @@ func (o *Opens) SetWeatherClass(e WeatherClassEntry, at time.Time) {
 	if o == nil {
 		return
 	}
-	o.weatherClass.WithLabelValues(e.Series, e.Title, e.EventsPerDay, e.Strikes, e.Spread1h, e.FirstQuote,
+	o.weatherClass.WithLabelValues(e.Series, e.Title, e.EventsPerDay, e.Strikes, e.Spread15m, e.FirstQuote,
 		e.Mechanical, e.Source, e.URL).Set(float64(at.UnixMilli()) / 1000)
 }
 

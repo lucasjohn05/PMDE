@@ -198,6 +198,8 @@ with its own REST client at one request a second):
   It is `no` otherwise, and `n/a` with one quoted rung.
 - **Follow-ups** (`new_series_followups.jsonl`): at +5m, +1h and +24h after
   the first quote, the first-quoted event's markets are listed from REST.
+  A series of 6 or more events a day also gets a `15m` one, for the
+  weather-class alert (below).
   Each follow-up records:
   - the first-quoted market's best bid and ask, sizes and spread;
   - how many of the event's markets are two-sided, and their median
@@ -229,7 +231,10 @@ with its own REST client at one request a second):
 A new series that looks like the hourly temperature markets did when
 Lesniak traded them. The tracker checks it each time the series' profile
 or follow-ups update, and fires once per series
-(`new_series_weather_class.jsonl`). All four conditions must hold:
+(`new_series_weather_class.jsonl`). Only a series still new is checked:
+detected within `new_series_for` (14 days). A series older than that,
+such as KXTEMPMIAH, never fires, and a late follow-up of one quoted near
+the end of its window doesn't either. All four conditions must hold:
 
 - at least 6 events a day. The rate comes from the listing when it rests
   on at least 3 close times, otherwise from the frequency label. The 3
@@ -243,12 +248,15 @@ or follow-ups update, and fires once per series
   (Bloomberg, LSEG, S&P, OPIS, ...) fails. The secondary rules aren't
   scanned, because the weather markets' secondary rules name NWS as a
   reference that is "not authoritative";
-- an hour after the first quote, the first-quoted market is wider than
-  5c, or not two-sided. If that market has closed by then, as hourly
-  events have, the follow-up also reads the series' event open at +1h,
-  and that decides: wide if its median two-sided spread is over 5c, or
-  none of its markets is two-sided. A closed market shows bid 0 and ask
-  $1, which would otherwise count as one-sided;
+- 15 minutes after the first quote (a `15m` follow-up, taken only for a
+  series of 6 or more events a day), the first-quoted market is wider
+  than 5c, or not two-sided. If that market has closed by then, the
+  series' open event decides, read once it has been open 15 minutes:
+  wide if its median two-sided spread is over 5c, or none of its markets
+  is two-sided. A closed market shows bid 0 and ask $1, which would
+  otherwise count as one-sided. Until 12-11 this was read at +1h, which
+  for an hourly series lands a few minutes into the next event, before
+  its makers quote: whether it fired depended on the minute (below);
 - a median of at least 5 strikes per event.
 
 Whether the opening looked mechanical is reported in the alert but not
@@ -267,8 +275,9 @@ from the label with 1-2 close times listed and from the listing with 3;
 every condition holds but the spread. That depends on the minute: a real
 +1h follow-up lands about 7 minutes into the next hourly event. At
 18:08Z the open events' medians were 2-5c (no fire); at 17:39Z, Miami's
-was 5.5c (fire); at 18:00Z nothing was quoted yet (all fire). Expect a
-mature hourly series to fire now and then, on a slow opening hour.
+was 5.5c (fire); at 18:00Z nothing was quoted yet (all fire). Hence the
++15m read (12-11): the hourly temperature books had settled to 4-5c by
+15 minutes into an event, so a mature hourly series doesn't fire.
 
 ## The bad-maker alert
 
@@ -565,7 +574,13 @@ nothing the open capture, backfill or reports read.
   own when they are listed.
 - **Until the close.** A recording runs to the latest `close_time` of
   its markets plus 30s (at most 24h; a market still open then is picked
-  up again by the next poll).
+  up again by the next poll), or until Kalshi closes it, whichever is
+  first. A recording none of whose markets is listed open or unopened
+  any more has its markets fetched by ticker; if Kalshi returns every
+  one closed (closed, determined, finalized, ...), the recording ends at
+  that poll and frees its connection. The gas state events list a
+  close_time a week out and finalize within hours; before 12-11 they
+  held their connections to the 24h cap.
 - **Same records, one file per event**: `sessions/<series>/<event>.jsonl`,
   the `events/` record shape. Holes are marked the same way, with a
   `stale` record per market and a fresh snapshot after the reconnect.
@@ -650,7 +665,7 @@ built before its market's capture existed is rebuilt once.
 | `opens_writer_blocked_seconds_total` | Book goroutines blocked on the recorder's queue. |
 | `opens_new_series_quoted{series,title,market,bid,ask,bid_size,ask_size,spread_bps}` | A new series' first qualifying quote, for series listing 10+ events a day; the value is its Unix time. See "The new-series alert". |
 | `opens_new_series_digest{rank,series,title,events_per_day,spread_1h,mechanical,public_source,first_quote}` | The day's digest, for 3 hours after it is written; the value is its Unix time. |
-| `opens_weather_class{series,title,events_per_day,strikes,spread_1h,first_quote,mechanical,source,url}` | A series the weather-class alert fired for, for a day after; the value is when it fired. |
+| `opens_weather_class{series,title,events_per_day,strikes,spread_15m,first_quote,mechanical,source,url}` | A series the weather-class alert fired for, for a day after; the value is when it fired. |
 | `opens_bad_maker_alert_until_timestamp_seconds{series,title,thresholds}`, `opens_bad_maker_stat{series,title,thresholds,stat}` | Bad-maker candidates from the last `badmakers` run, and their numbers. See "The bad-maker alert". |
 
 Apart from `opens_new_series_quoted` and the bad-maker pair, they

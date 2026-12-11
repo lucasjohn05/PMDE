@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -210,7 +211,7 @@ func TestTracker(t *testing.T) {
 	ctx := context.Background()
 	tr.Step(ctx) // profiles
 	clock = now
-	tr.Step(ctx) // the +5m and +1h follow-ups (the +5m refreshes the profile); no digest before 14:00
+	tr.Step(ctx) // the +5m and +1h follow-ups (the +5m refreshes the profile), and the hourly one's +15m; no digest before 14:00
 	if !tr.Single("KXHOURLY") || tr.Single("KXWEEKLY") {
 		t.Errorf("single: hourly %v weekly %v", tr.Single("KXHOURLY"), tr.Single("KXWEEKLY"))
 	}
@@ -218,8 +219,14 @@ func TestTracker(t *testing.T) {
 		t.Errorf("KXHOURLY (24 a day) should be promoted to the single alert; %d exposed", n)
 	}
 	fus, _ := storage.ReadJSONL[NewSeriesFollowUp](filepath.Join(dir, newFollowUpsFile))
-	if len(fus) != 4 {
-		t.Fatalf("want 5m and 1h for both series, got %+v", fus)
+	var offsets []string
+	for _, f := range fus {
+		offsets = append(offsets, f.Series+" "+f.Offset)
+	}
+	slices.Sort(offsets)
+	// The weather-class +15m only for the series of 6+ events a day.
+	if want := []string{"KXHOURLY 15m", "KXHOURLY 1h", "KXHOURLY 5m", "KXWEEKLY 1h", "KXWEEKLY 5m"}; !slices.Equal(offsets, want) {
+		t.Fatalf("follow-ups %v, want %v", offsets, want)
 	}
 	clock = time.Date(2026, 12, 9, 14, 0, 30, 0, time.UTC)
 	tr.Step(ctx)
