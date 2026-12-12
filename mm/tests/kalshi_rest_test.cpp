@@ -182,6 +182,7 @@ TEST(KalshiRest, CreateOrder) {
                                     {"side", "ask"},
                                     {"count", "5.00"},
                                     {"price", "0.4100"},
+                                    {"self_trade_prevention_type", "taker_at_cross"},
                                     {"time_in_force", "good_till_canceled"},
                                     {"post_only", true}}));
 }

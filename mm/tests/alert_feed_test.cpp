@@ -77,6 +77,7 @@ TEST(AlertFeed, TakerOrderBodyIsImmediateOrCancel) {
     EXPECT_EQ(j.at("time_in_force"), "immediate_or_cancel");
     EXPECT_FALSE(j.contains("post_only"));
     EXPECT_EQ(j.at("price"), "0.8000");
+    EXPECT_EQ(j.at("self_trade_prevention_type"), "taker_at_cross");
     o.take = false;
     EXPECT_EQ(io::KalshiRest::order_body(o).at("post_only"), true);
 }

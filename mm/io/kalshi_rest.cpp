@@ -224,7 +224,12 @@ json KalshiRest::order_body(const PlaceOrder& o) {
               {"client_order_id", o.client_id},
               {"side", o.side == Side::kBuy ? "bid" : "ask"},
               {"count", std::to_string(o.size) + ".00"},
-              {"price", dollars(o.price)}};
+              {"price", dollars(o.price)},
+              // Required by POST /portfolio/events/orders (Q17: a create
+              // without it was refused with HTTP 400 missing_parameters).
+              // taker_at_cross cancels the incoming order if it would trade
+              // with one of ours; a resting order of ours is never touched.
+              {"self_trade_prevention_type", "taker_at_cross"}};
     if (o.take) {
         // Takes what is there now; the rest is cancelled, never rests
         // (open-questions Q17: unconfirmed by a live response).
