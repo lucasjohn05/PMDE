@@ -122,6 +122,8 @@ class KalshiRest {
     static nlohmann::json order_body(const PlaceOrder& order);
 
     bool orders_allowed() const { return permission_ == OrderPermission::kAllowOrders; }
+    // The last create_order response, whole (ioc_probe prints it).
+    const nlohmann::json& last_create_response() const { return last_create_; }
 
   private:
     nlohmann::json call(const std::string& method, const std::string& endpoint, bool sign,
@@ -134,6 +136,7 @@ class KalshiRest {
     OrderPermission permission_;
     Clock clock_;
     HttpClient http_;
+    nlohmann::json last_create_;
 };
 
 }  // namespace mm::io

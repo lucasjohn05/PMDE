@@ -19,3 +19,9 @@ mm_strict(mm_live)
 add_executable(mm_alert mm_alert.cpp)
 target_link_libraries(mm_alert PRIVATE mm_app)
 mm_strict(mm_alert)
+
+# Q17's one-off check (docs/open-questions.md); sends an order only with
+# --send-one-order.
+add_executable(ioc_probe ioc_probe.cpp)
+target_link_libraries(ioc_probe PRIVATE mm_app)
+mm_strict(ioc_probe)

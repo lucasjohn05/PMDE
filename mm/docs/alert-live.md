@@ -12,7 +12,7 @@ that document requires; the paper strategy keeps running unchanged.
   sent when the best YES ask is at or under 80c, for what is left of the
   10, one at a time, and again only after the book changes.
 - **Risk:** every order passes core/risk (`alert` profile: 10 an order,
-  10 a market, 60 across alerts). The daily loss cap is $25: P&L after
+  10 a market, 30 across alerts until the user has deposited, user 2026-12-12). The daily loss cap is $25: P&L after
   fees, marked to the YES bid, on the New York day's alerts; past it, no
   more orders that day.
 - **Fees:** each fill's fee is logged (`fill`, `fee_e4`); live, as

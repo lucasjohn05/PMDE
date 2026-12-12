@@ -253,6 +253,7 @@ OrderAccepted KalshiRest::create_order(const PlaceOrder& o) {
                                     std::to_string(o.size) + " @ " + std::to_string(o.price));
     }
     const json j = call("POST", "/portfolio/events/orders", true, order_body(o).dump());
+    last_create_ = j;
     return {str(j, "order_id"), str(j, "client_order_id"), centi(j, "fill_count"),
             centi(j, "remaining_count")};
 }

@@ -1,0 +1,24 @@
+# mm_alert's release image: built off the droplet (locally or in CI) and
+# loaded there; nothing is compiled on the droplet. From mm/:
+#   docker build -t mm-alert:<git sha> -f deploy/Dockerfile.alert .
+FROM ubuntu:24.04 AS build
+COPY scripts/install-deps.sh /tmp/install-deps.sh
+RUN sh /tmp/install-deps.sh
+COPY CMakeLists.txt /src/
+COPY core /src/core
+COPY io /src/io
+COPY log /src/log
+COPY app /src/app
+RUN cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMM_BUILD_TESTS=OFF \
+    -DCMAKE_CXX_COMPILER=clang++ \
+    && cmake --build /build --target mm_alert ioc_probe
+
+FROM ubuntu:24.04
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends libcurl4t64 libssl3t64 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /build/app/mm_alert /build/app/ioc_probe /usr/local/bin/
+COPY config/ladder-mm.json /etc/mm/ladder-mm.json
+# The uid that owns /etc/pmde/kalshi.pem (0400) on the droplet, as in
+# PMDE's containers: the key is mounted read-only, never copied.
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/mm_alert"]

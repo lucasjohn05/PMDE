@@ -1,0 +1,24 @@
+# mm_alert on the droplet, DRY RUN (docs/alert-live.md). Only the user
+# changes --dry-run to --live. The image is built off the droplet and
+# loaded (deploy/push-alert.sh); IMAGE is set in /etc/default/mm-alert.
+[Unit]
+Description=mm_alert (alert-live), dry run
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+EnvironmentFile=/etc/default/mm-alert
+ExecStartPre=-/usr/bin/docker rm -f mm-alert
+ExecStart=/usr/bin/docker run --rm --name mm-alert --memory 128m \
+    --env-file /opt/pmde/deploy/.env -e KALSHI_KEY_PATH=/keys/kalshi.pem \
+    -v /etc/pmde/kalshi.pem:/keys/kalshi.pem:ro \
+    -v /opt/gas/state/alerts:/alerts:ro \
+    -v /opt/mm/state/alert:/state \
+    ${IMAGE} --alerts /alerts/posts.jsonl --config /etc/mm/ladder-mm.json \
+    --log /state/events.jsonl --state /state/state.json --kill-file /state/KILL --dry-run
+ExecStop=/usr/bin/docker stop -t 20 mm-alert
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
