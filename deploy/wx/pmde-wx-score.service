@@ -1,0 +1,24 @@
+# Weather RFQ research scorer (docs/weather-rfq.md): one run per timer tick.
+# For markets pmde-wx-watch saw whose window closed >= 2 h ago: outcome from
+# MRMS Pass 2, public trades over REST, NBM QMD probability as of each trade.
+# Public data only (no Kalshi key). Does nothing after -until.
+[Unit]
+Description=pmde-wx score (weather RFQ research, one run)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/wx/bin/pmde-wx-score score -dir /opt/wx/data -cache /opt/wx/cache -until 2026-12-19T00:00:00Z -nbm-from 2026-12-12T19:25:00Z
+Nice=15
+CPUWeight=10
+MemoryMax=320M
+Environment=GOMEMLIMIT=200MiB
+TimeoutStartSec=50min
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/opt/wx /var/log/pmde-wx-score.log
+StandardOutput=append:/var/log/pmde-wx-score.log
+StandardError=append:/var/log/pmde-wx-score.log

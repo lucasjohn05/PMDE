@@ -9,6 +9,14 @@
 // exits 0 at -until (or straight away when started after it).
 //
 // It needs KALSHI_KEY_PATH and KALSHI_KEY_ID, as pmde-scan does.
+//
+//	pmde-wx score -dir /opt/wx/data -cache /opt/wx/cache -until 2026-12-19T00:00:00Z
+//
+// score runs once (an hourly timer): every market the watch saw whose
+// window closed 2 h ago or more gets its outcome from MRMS Pass 2
+// (s3://noaa-mrms-pds), its public trades over REST, and NBM's
+// probability as of each trade (s3://noaa-nbm-grib2-pds, QMD
+// percentiles). Public data only; no key. Exits 0 after -until.
 package main
 
 import (
@@ -37,6 +45,8 @@ func main() {
 	switch os.Args[1] {
 	case "watch":
 		watch(os.Args[2:])
+	case "score":
+		score(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "pmde-wx: unknown command %q\n", os.Args[1])
 		os.Exit(2)
@@ -89,4 +99,40 @@ func watch(args []string) {
 	default:
 		log.Fatalf("wx: %v", err)
 	}
+}
+
+func score(args []string) {
+	fs := flag.NewFlagSet("score", flag.ExitOnError)
+	dir := fs.String("dir", "data/wx", "the watch's output directory")
+	cache := fs.String("cache", "data/wx-cache", "download cache")
+	untilS := fs.String("until", "", "do nothing after this time (RFC 3339, optional)")
+	hold := fs.Duration("hold", 26*time.Hour, "how long after a window ends to wait for missing MRMS hours")
+	nbmFromS := fs.String("nbm-from", "", "NBM only for trades from this time (RFC 3339; the watch's start)")
+	fs.Parse(args)
+	if *untilS != "" {
+		until, err := time.Parse(time.RFC3339, *untilS)
+		if err != nil {
+			log.Fatalf("-until: %v", err)
+		}
+		if !time.Now().Before(until) {
+			log.Printf("wx score: past -until %s; nothing to do", until.Format(time.RFC3339))
+			return
+		}
+	}
+	var nbmFrom time.Time
+	if *nbmFromS != "" {
+		var err error
+		if nbmFrom, err = time.Parse(time.RFC3339, *nbmFromS); err != nil {
+			log.Fatalf("-nbm-from: %v", err)
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	s := &wx.Scorer{NBMFrom: nbmFrom, Dir: *dir, Cache: *cache, KalshiBase: kalshi.RESTBase, MRMSBase: wx.MRMSBase,
+		NBMBase: wx.NBMBase, Hold: *hold}
+	start := time.Now()
+	if err := s.Run(ctx); err != nil {
+		log.Fatalf("wx score: %v", err)
+	}
+	log.Printf("wx score: done in %v", time.Since(start).Round(time.Second))
 }

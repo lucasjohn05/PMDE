@@ -1,0 +1,12 @@
+# Hourly at :20 (MRMS Pass 2 for an hour lands ~56 min after it). The scorer
+# is a no-op after its -until (2026-12-19T00:00Z, 3 days after the watch, so
+# windows of RFQs from its last day are scored); disable the timer then.
+[Unit]
+Description=pmde-wx score, hourly
+
+[Timer]
+OnCalendar=*-*-* *:20:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

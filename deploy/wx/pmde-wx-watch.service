@@ -1,0 +1,28 @@
+# Weather RFQ research watch (docs/weather-rfq.md in pmde): logs rfq_created /
+# rfq_deleted on KXRFQ weather point markets and their public trades. No orders,
+# no quotes, no RFQs. One Kalshi websocket connection from the 10 reserved.
+# Stops itself at -until (3 days); after that it exits 0 on any restart.
+[Unit]
+Description=pmde-wx watch (weather RFQs, research only), until 2026-12-15T19:30Z
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/opt/pmde/deploy/.env
+Environment=KALSHI_KEY_PATH=/etc/pmde/kalshi.pem
+ExecStart=/opt/wx/bin/pmde-wx watch -dir /opt/wx/data -until 2026-12-15T19:30:00Z
+Restart=on-failure
+RestartSec=30
+Nice=10
+CPUWeight=20
+MemoryMax=128M
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/opt/wx /var/log/pmde-wx.log
+StandardOutput=append:/var/log/pmde-wx.log
+StandardError=append:/var/log/pmde-wx.log
+
+[Install]
+WantedBy=multi-user.target
