@@ -53,7 +53,7 @@ time). gas's weekly markouts read its `fill` lines.
 | `order` | an IOC order sent (dry run: simulated) | `mode`, `client_id`, `market`, `price`, `size`, `tif` (`ioc`); also a note line with the same kind and `alert`, `detail` (best ask) |
 | `order_done` | the create response (live) | `client_id`, `order_id`, `filled_centi` |
 | `order_rejected` | Kalshi refused the order | `client_id`, `reason` |
-| `fill` | one fill of ours | `mode`, `alert`, `market`, `order_id` (empty in a dry run), `price`, `size_centi`, `fee_e4` |
+| `fill` | one fill of ours | `mode`, `source` (`fill_feed` live, `simulated` dry run), `alert`, `market`, `order_id` (empty in a dry run), `price`, `size_centi`, `fee_e4` |
 | `risk_reject` | core/risk refused an order (logged once per reason per alert) | `alert`, `detail` (the reason) |
 | `done` | an alert's window is over or it is filled | `alert`, `detail` |
 | `killed` | the daily loss cap, or a position mismatch after the fill feed came back: no more orders that New York day | `alert` (may be empty), `detail` |

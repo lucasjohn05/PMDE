@@ -236,6 +236,9 @@ int run(const app::Args& args) {
         log.write({{"t", ts},
                    {"kind", "fill"},
                    {"mode", mode},
+                   // Live fills come only from Kalshi's fill feed; a dry
+                   // run's from simulate_take (Q17's check reads this).
+                   {"source", live ? "fill_feed" : "simulated"},
                    {"alert", alert},
                    {"market", market},
                    {"order_id", order_id},

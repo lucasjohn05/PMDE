@@ -226,4 +226,10 @@ after. So `fill_count` is what the order took, and `remaining_count` is
 0 once the rest is cancelled (the docs: "For IOC orders, this reflects
 the final state after unfilled contracts are canceled"), not the
 unfilled size. mm_alert reads only `fill_count`. **Still open:** the
-fill feed with no `market_tickers`; settle it at the first live fill.
+fill feed with no `market_tickers`; settle it at the first live fill
+with `python -m analysis.fill_feed_check /opt/mm/state/alert/events.jsonl`:
+for each live order that filled, the feed's fills (`fill` lines,
+`source` `fill_feed`) against the create response's `fill_count`. If the
+feed is short, positions stay right (an order's fill is the larger of the
+two) but fees go unlogged, and the subscription needs the alert markets
+named.
