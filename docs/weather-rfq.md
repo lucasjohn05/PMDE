@@ -207,6 +207,20 @@ market the watch saw, once its window closed 2 h ago:
   kept: comonotonic (periods move together) and independent (Monte Carlo).
   For "any rain over 24 h" the truth lies between them. Rain-hours markets
   get no NBM number (QMD has no hourly exceedance at these thresholds).
+  NBM is only computed for trades from the watch's start (19:25Z), since
+  each older cycle costs ~25 MB of downloads per 6-hour period.
+- **Validation (2026-12-12):**
+  - **Outcomes:** 4,569 markets that settled 12-11 (3,716 totals, 853 rain
+    hours, every traded one plus 3,000 untraded). The MRMS outcome
+    computed here **matches Kalshi's result on all 4,569**.
+  - **NBM grid lookup:** NBM 6 h p50 against MRMS at 6,000 random points.
+    Skill (CSI of ≥ 0.254 mm) peaks at zero east-west shift and within one
+    25 km step north-south, and falls off with distance.
+  - **QMD data quirk:** QMD percentiles are sometimes slightly out of
+    order in the source; they are sorted before use.
+- **Cost:** about 1.7 min per NBM cycle on the droplet. The cache holds
+  ~0.8 GB per cycle for 30 h. The hourly run is otherwise seconds to
+  minutes (MRMS ~0.4 MB/hour file).
 
 ## Maker side: what a regular account needs (research, no code)
 
