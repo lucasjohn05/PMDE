@@ -28,6 +28,9 @@ struct FeedStatus {
 struct SenderReport {
     ExecReport report;
     std::string order_id;
+    // An ack's fill_count from the create response: what an
+    // immediate-or-cancel order took (mm_alert). 0 for a resting order.
+    SizeCenti filled = 0;
 };
 
 // The sender could not tell whether an order reached the exchange. The

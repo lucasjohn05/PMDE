@@ -38,3 +38,25 @@ the latest market data. The `run` and `exit` lines are local time.
 
 A `risk_reject` is logged when an order is first refused for a reason, not
 again while the same reason repeats on the same market and side.
+
+## mm_alert
+
+`mm_alert` writes its own log, in the same conventions (`t` is local
+time). gas's weekly markouts read its `fill` lines.
+
+| kind | when | fields |
+|---|---|---|
+| `run` | first line | `mode` (live/dry_run), `env`, `order_prefix`, `limits`, `rule` (`limit`, `size`, `window_ms`), `collateral` (`worst_e4`, `balance_e4`) |
+| `alert` | a new alert line in posts.jsonl | `alert` (`IN-2026-12-11`), `recv_ms` |
+| `alert_added` | its LI market found | `alert`, `market`, `open_ms`, `close_ms` |
+| `alert_dropped` | not listed a day after the alert | `alert`, `detail` |
+| `order` | an IOC order sent (dry run: simulated) | `mode`, `client_id`, `market`, `price`, `size`, `tif` (`ioc`); also a note line with the same kind and `alert`, `detail` (best ask) |
+| `order_done` | the create response (live) | `client_id`, `order_id`, `filled_centi` |
+| `order_rejected` | Kalshi refused the order | `client_id`, `reason` |
+| `fill` | one fill of ours | `mode`, `alert`, `market`, `order_id` (empty in a dry run), `price`, `size_centi`, `fee_e4` |
+| `risk_reject` | core/risk refused an order (logged once per reason per alert) | `alert`, `detail` (the reason) |
+| `done` | an alert's window is over or it is filled | `alert`, `detail` |
+| `killed` | the daily loss cap, or a position mismatch after the fill feed came back: no more orders that New York day | `alert` (may be empty), `detail` |
+| `feed` | the fill feed went up or down (live) | `feed`, `up`, `reason` |
+| `fatal` | an order whose outcome is unknown: mm_alert stops | `detail` |
+| `exit` | last line | `pnl_today_e4`, `fatal` |

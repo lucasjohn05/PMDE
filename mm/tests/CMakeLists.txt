@@ -1,4 +1,6 @@
 add_executable(mm_tests
+    alert_feed_test.cpp
+    alert_taker_test.cpp
     book_test.cpp
     config_test.cpp
     consistency_test.cpp

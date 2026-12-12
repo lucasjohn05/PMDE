@@ -23,6 +23,9 @@ struct PlaceOrder {
     Side side = Side::kBuy;
     Price price = 0;
     Contracts size = 0;
+    // Immediate-or-cancel: takes what is at or better than `price` now and
+    // never rests (mm_alert). False: a resting, post-only order (mm_live).
+    bool take = false;
 };
 
 struct CancelOrder {

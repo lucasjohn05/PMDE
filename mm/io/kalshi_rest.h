@@ -4,7 +4,7 @@
 // and cancel. A concrete client, no exchange interface (CLAUDE.md).
 //
 // Order calls throw before touching the network unless the client was
-// built with OrderPermission::kAllowOrders. Only mm_live, with --dry-run
+// built with OrderPermission::kAllowOrders. Only mm_live and mm_alert, with --dry-run
 // off, builds one that way.
 //
 // Orders use the V2 endpoints (the legacy /portfolio/orders writes return

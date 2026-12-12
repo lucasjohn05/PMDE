@@ -195,3 +195,19 @@ else's size and is skipped, so the anchor comes from the next level:
 a wider mid, never one made of our own quotes.
 **To settle.** The first live minutes: a level's size should drop by our
 size when our order there is cancelled.
+
+### Q17. Immediate-or-cancel orders and the fill channel without tickers (mm_alert)
+
+mm_alert's orders send `"time_in_force": "immediate_or_cancel"` and no
+`post_only` (io/kalshi_rest.cpp `order_body`, `PlaceOrder::take`). The
+value is from Kalshi's order docs; no order has used it yet. It also
+assumes the create response's `fill_count` is what the order took, and
+that `remaining_count` is cancelled, not resting. Its fill feed
+subscribes to `fill` with no `market_tickers`, read as every market.
+**Assumption.** As above. If an IOC order did rest, it would rest at
+the limit (80c), the most the rule pays, and the fills it got would be
+counted from the fill feed: never more than 10 contracts an alert,
+because an order's size is what is left of the 10 and only one is in
+flight at a time. If `fill_count` is missing, the fills seen are used.
+**To settle.** The first live alert: `order_done` lines (`filled_centi`)
+against `fill` lines, and GET /portfolio/orders showing nothing resting.

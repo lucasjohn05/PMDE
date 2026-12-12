@@ -73,8 +73,9 @@ void OrderSender::send_one(const SendAction& a) {
         const PlaceOrder& o = std::get<SendPlace>(a).order;
         try {
             const OrderAccepted r = rest_.create_order(o);
-            out_.push_control(SenderReport{
-                exec_report(ExecKind::kAck, o.client_id, o.market, system_clock_ms()), r.order_id});
+            out_.push_control(
+                SenderReport{exec_report(ExecKind::kAck, o.client_id, o.market, system_clock_ms()),
+                             r.order_id, r.filled});
         } catch (const RestError& e) {
             if (e.status >= 400 && e.status < 500) {
                 ExecReport rej =

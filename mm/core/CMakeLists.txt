@@ -1,6 +1,7 @@
 # core: deterministic, no I/O, no clocks, no threads. Links nothing but
 # the standard library.
 add_library(mm_core STATIC
+    alert_taker.cpp
     book.cpp
     consistency.cpp
     events.cpp

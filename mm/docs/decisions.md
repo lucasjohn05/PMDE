@@ -678,3 +678,28 @@ mid's (0.0809) by more than the noise. Using the walk-forward history's w
 that period, so it overstates the model, and the live days already
 disagree with it.
 **Revisit** at 30 live days: the weekly report reruns the edge check.
+
+## D47. mm_alert: the alert strategy's live side, here, through core/risk
+
+**What.** The user (2026-12-12) asked for the De Haan alert rule live:
+10 contracts an alert, same 80c limit and 60-minute window, real orders
+through the existing risk checks, dry run by default, a $25 daily loss
+cap, fees logged per fill. It is `core/alert_taker` (no I/O: alerts,
+books, order outcomes and the time in; orders and notes out) and
+`app/mm_alert` (follows the gas listener's posts.jsonl, one book
+connection per market in its window, the fill feed live). Orders are
+immediate-or-cancel at the limit, one in flight per alert; an order's
+fill is the larger of its create response and the fills seen. Limits
+are the config's `alert` profile; `check_order` runs before every send.
+A dry run fills each order from the live book as IOC would.
+**Why here.** gas may not contain order code (its CLAUDE.md); mm already
+has the risk checks, the order sender and the dry-run default, and its
+rules allow live orders that only the user turns on.
+**Rejected.** A resting 80c order for the hour: it would be a maker bid,
+filled when someone sells into it, which is not the pre-registered
+taker rule. Reusing Strategy/LiveLoop: they are the ladder market
+maker, with quoting, inventory skew and cancels this rule has none of.
+Taking only asks that rested 1 s (the paper rule's fill model): that is
+the simulation's caution about stale books, not part of the rule.
+**Registered** as its own strategy, `alert-live` (docs/alert-live.md):
+the paper rule (100 contracts, simulated) keeps running as written.

@@ -220,13 +220,20 @@ std::vector<RestingOrder> KalshiRest::resting_orders(const std::string& event_ti
 }
 
 json KalshiRest::order_body(const PlaceOrder& o) {
-    return {{"ticker", o.market},
-            {"client_order_id", o.client_id},
-            {"side", o.side == Side::kBuy ? "bid" : "ask"},
-            {"count", std::to_string(o.size) + ".00"},
-            {"price", dollars(o.price)},
-            {"time_in_force", "good_till_canceled"},
-            {"post_only", true}};
+    json j = {{"ticker", o.market},
+              {"client_order_id", o.client_id},
+              {"side", o.side == Side::kBuy ? "bid" : "ask"},
+              {"count", std::to_string(o.size) + ".00"},
+              {"price", dollars(o.price)}};
+    if (o.take) {
+        // Takes what is there now; the rest is cancelled, never rests
+        // (open-questions Q17: unconfirmed by a live response).
+        j["time_in_force"] = "immediate_or_cancel";
+    } else {
+        j["time_in_force"] = "good_till_canceled";
+        j["post_only"] = true;
+    }
+    return j;
 }
 
 void KalshiRest::require_orders() const {

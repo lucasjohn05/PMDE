@@ -15,7 +15,7 @@
     "max_price": 9900
   },
   "risk": {
-    "comment": "small fits a $25 account: worst-case collateral $19.80 (max_gross_contracts 20 x 99c). full needs about $520 on a 17-strike ladder. mm_live --live refuses a profile whose worst case is over the balance. Switch with \"profile\" or mm_live --limits.",
+    "comment": "small fits a $25 account: worst-case collateral $19.80 (max_gross_contracts 20 x 99c). full needs about $520 on a 17-strike ladder. mm_live --live refuses a profile whose worst case is over the balance. Switch with \"profile\" or mm_live --limits. alert is mm_alert's (10 contracts an alert, $25 daily loss cap, at most 60 held across alerts: $48 at 80c; mm_alert --live refuses if that is over the balance).",
     "profile": "small",
     "min_price": 100,
     "max_price": 9900,
@@ -27,6 +27,14 @@
         "max_net_exposure": 10,
         "max_gross_contracts": 20,
         "daily_loss_cap_dollars": 8
+      },
+      "alert": {
+        "quote_size": 10,
+        "max_order_size": 10,
+        "max_position_per_strike": 10,
+        "max_net_exposure": 60,
+        "max_gross_contracts": 60,
+        "daily_loss_cap_dollars": 25
       },
       "full": {
         "quote_size": 5,
