@@ -211,3 +211,19 @@ because an order's size is what is left of the 10 and only one is in
 flight at a time. If `fill_count` is missing, the fills seen are used.
 **To settle.** The first live alert: `order_done` lines (`filled_centi`)
 against `fill` lines, and GET /portfolio/orders showing nothing resting.
+**Settled for the order (2026-12-12, app/ioc_probe on the droplet).**
+The first probe, without `self_trade_prevention_type`, was refused:
+HTTP 400 `missing_parameters`, "Field validation for
+'SelfTradePreventionType' failed on the 'required' tag". No order was
+created. Kalshi's Create Order (V2) page lists it as required, with
+values `taker_at_cross` or `maker`; every order now sends
+`taker_at_cross` (D48). The second probe at 16:41:30Z, one IOC buy of
+1 YES at 1c on KXATPMATCH-26DEC12KUMBLA-KUM (YES bid 75c, ask 76c),
+was accepted:
+`{"client_order_id":"probe1797093690","fill_count":"0.00","order_id":"01a26b21-8e78-7261-847a-08aae2a4ddb4","remaining_count":"0.00","ts_ms":1797093691096}`.
+Nothing rested on the event and no position opened, checked before and
+after. So `fill_count` is what the order took, and `remaining_count` is
+0 once the rest is cancelled (the docs: "For IOC orders, this reflects
+the final state after unfilled contracts are canceled"), not the
+unfilled size. mm_alert reads only `fill_count`. **Still open:** the
+fill feed with no `market_tickers`; settle it at the first live fill.

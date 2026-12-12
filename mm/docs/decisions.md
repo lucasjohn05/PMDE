@@ -703,3 +703,18 @@ Taking only asks that rested 1 s (the paper rule's fill model): that is
 the simulation's caution about stale books, not part of the rule.
 **Registered** as its own strategy, `alert-live` (docs/alert-live.md):
 the paper rule (100 contracts, simulated) keeps running as written.
+
+## D48. Every order sends `self_trade_prevention_type: taker_at_cross`
+
+**What.** `KalshiRest::order_body` adds `self_trade_prevention_type` =
+`taker_at_cross` to every create (mm_live's post-only quotes and
+mm_alert's IOC takes).
+**Why.** POST /portfolio/events/orders requires it: the first Q17 probe
+was refused with HTTP 400 without it, and the Create Order (V2) docs
+list it as required. `taker_at_cross` cancels the incoming order if it
+would trade against one of ours, so an order of ours that rests is
+never cancelled by a new one. mm_live's post-only quotes never cross
+anyway, and mm_alert holds no resting orders.
+**Rejected.** `maker`, which cancels our resting order and keeps
+matching: a new order would silently remove a quote mm_live still
+thinks it has.
