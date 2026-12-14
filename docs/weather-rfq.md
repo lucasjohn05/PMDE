@@ -8,6 +8,10 @@ Update, 2026-12-12 evening: a passive watch is running (`pmde-wx`, see "The
 watch" at the end), and the maker side, a draft taker rule and a question
 for Kalshi support are written up below it. Still no RFQ, quote or order.
 
+Update, 2026-12-14: the watch stalled 12-13 09:15Z and was fixed and extended
+to 12-17 19:30Z; a forecast audit (NBM QMD, NBM core, HRRR) is in "Forecast
+audit" after "The watch".
+
 ## Sources read
 
 - docs.kalshi.com: `getting_started/rfqs`, `getting_started/weather_rfqs`,
@@ -162,7 +166,7 @@ RFQ token price for the account.
 - **Real RFQs**: only for trades you would actually take, at a size you'd
   accept, so that some RFQs end in an accept.
 
-## The watch (`pmde-wx`, running 2026-12-12 19:25Z to 2026-12-15 19:30Z)
+## The watch (`pmde-wx`, running 2026-12-12 19:25Z to 2026-12-17 19:30Z)
 
 Code: `cmd/pmde-wx`, `internal/wx`. Research only: no order, quote or RFQ
 code exists in it. Runs on the droplet as `pmde-wx-watch.service` (static
@@ -221,6 +225,162 @@ market the watch saw, once its window closed 2 h ago:
 - **Cost:** about 1.7 min per NBM cycle on the droplet. The cache holds
   ~0.8 GB per cycle for 30 h. The hourly run is otherwise seconds to
   minutes (MRMS ~0.4 MB/hour file).
+
+**Stall and fix (2026-12-13/14).** The watch stopped logging RFQs at
+2026-12-13 09:15Z. The cause:
+- During the droplet's daily memory pressure (08:37-09:03Z, the 06:30
+  backfill cron), the watch fell behind.
+- Kalshi sent error 25 ("Subscription buffer overflow") and dropped the
+  communications subscription but kept the socket open.
+
+Fix, deployed 12-14 18:36Z (user-approved):
+- Reconnect on error 25 or after 2 min without RFQ traffic.
+- Re-add markets without stalling the handler.
+- Rain markets only: concert RFQs had slipped in.
+- Go memory limit.
+- Stop extended to **2026-12-17 19:30Z**.
+- Scorer: skips 06-08Z, and a 429 defers markets to the next run;
+  `-until` 2026-12-21.
+
+RFQ data covers 12-12 19:25Z to 12-13 09:15Z, then from 12-14 18:36Z.
+
+## Forecast audit (2026-12-14)
+
+**Caveat first.** Almost all scored trades are on windows dated 12-13
+(4,262 of 4,957), so this is about a day and a half of weather.
+- Clusters: 28 "window date × Census division" clusters (fewer in most
+  subsets), a rough stand-in for independent weather systems.
+- CIs below are cluster bootstraps over those clusters. Treat every number
+  as one or two weather regimes, not thousands of independent trials.
+
+**Tools.**
+- `pmde-wx audit`: QMD's own 6-hour P(> 0.254 mm) against MRMS at 4,000
+  market points, 6 cycles × 5 periods, with the period shifted.
+- `pmde-wx rescore`: each trade, as of its time, under four forecasts:
+  - NBM QMD under three thresholds.
+  - **NBM core** hourly cycles (posted ~1.5 h after the cycle):
+    P(1-hour > 0.254 mm) per window hour, for "any rain" markets.
+  - **HRRR**: the latest run published that reaches the window end.
+    Neighborhood probability at r = 0/10/25/40 km: the share of grid
+    points whose hourly amounts, rounded as MRMS stores them, would settle
+    the market Yes.
+- `rescore -markets`: the same forecasts for 8,665 markets as of their
+  first RFQ, traded or not.
+- Checks on the new code:
+  - HRRR's hourly fields sum to its own 0-6 h total within 0.03 mm.
+  - HRRR vs MRMS CSI is 0.59 at 18,939 points.
+  - NBM core files use scan mode 0x50 (alternate rows reversed); after
+    reordering, core correlates 0.94 with QMD for the same period, against
+    0.39 without.
+
+**1. The NBM comparison has no mismatch.**
+- **Time alignment:** skill against MRMS peaks at zero shift. Brier by
+  shift (climatology Brier in brackets):
+
+  | Shift | −6 h | −3 h | 0 | +3 h | +6 h |
+  |---|---|---|---|---|---|
+  | Brier | 0.122 (0.147) | 0.100 (0.156) | **0.095 (0.169)** | 0.124 (0.178) | 0.180 (0.189) |
+
+  QMD at the market points is skillful in general: 44 % better than
+  climatology.
+- **Threshold:** at MRMS's 0.1 mm steps, "> 0.00 in" means ≥ 0.15 mm, not
+  0.127 mm. The rescore moves the threshold there; QMD's own lowest
+  probability threshold is 0.254 mm. On 1,197 "> 0.00 in" trades the Brier
+  score barely moves: 0.300 old, 0.299 settle, 0.292 at 0.254 mm.
+- **Windows:** whole-6-h windows (0.293) score no better than partial ones
+  (0.289).
+- **Grid:** the MRMS outcome 2 km away differs in 2 % of point-periods
+  (8-10 % when there's rain nearby). The 2.5 km vs 1 km difference is
+  minor.
+- **Staleness explains only part of it:**
+  - QMD's median age at trade time is 10.9 h, NBM core's 1.4 h, HRRR's
+    3.8 h.
+  - On "> 0.00 in" trades the core's Brier is 0.277 (hours fully
+    dependent), QMD's 0.292, and the price's 0.193.
+
+**2. HRRR does worse than NBM.**
+- On all 3,371 trades with an HRRR number, the Brier score was 0.342 at
+  40 km and 0.433 at the point, against 0.186 for price.
+- Deterministic neighborhood probabilities are overconfident against MRMS.
+  On the 8,665 markets, HRRR r25 ≥ 90 % resolved Yes 73 % of the time.
+- In the Mountain division, HRRR r25 ≥ 90 % on "any rain" markets resolved
+  Yes only 28 % of the time (n = 483). The likely cause is snow and terrain,
+  where MRMS under-reads and HRRR over-forecasts light precipitation.
+  Elsewhere the same bucket resolved Yes 74-89 %.
+
+**3. The forecasts fail on traded markets, not in general.** As of each
+market's first RFQ:
+
+| Markets | n | Climatology | NBM core | HRRR r25 |
+|---|---|---|---|---|
+| Untraded | 4,940 | 0.244 | **0.177** | 0.231 |
+| Traded | 666 | 0.248 | 0.247 | 0.353 |
+
+- **Takers come out ahead.** Trades were won by the accepting side
+  (taker): YES takers paid 58.2c for 70.0 % Yes, CI on the gap
+  [+5.7, +18.2]; NO takers paid 55.6c for 71.2 % No (CI on the gap includes zero).
+- **Reading.** Trades happen where the public forecasts are wrong. Takers
+  appear to know more than the quote and more than NBM or HRRR as of the
+  trade (adverse selection against makers). An NBM-triggered taker rule
+  would be drawing from the markets where NBM is least reliable.
+
+**4. Calibration of trade prices** (all 4,957 scored trades; Brier 0.187
+against climatology 0.250).
+- **Prices are compressed toward 50c:**
+  - 20-40c: 13.6 % Yes (gap −16.2, CI [−20.4, −4.5]).
+  - < 20c: 3.0 % Yes (−12.3, CI [−14.9, −2.6]).
+  - 60-80c: 77.1 % Yes (+8.5, CI [+2.4, +17.2]).
+  - The same pattern holds in "> 0 h" (20-40c: 7.4 % Yes) and outside
+    Florida.
+- **By group:**
+  - **Threshold, window length, lead:** no gap separates from zero. The
+    12-24 h lead bucket is −19.5 with CI [−35.8, +4.6].
+  - **Region:** Mountain is −20.0 (price 44.7c, 24.7 % Yes;
+    CI [−37.2, −12.9], 4 clusters only). Midwest is +8.6 (CI [+4.5, +15.0]).
+    The positive gaps in Pacific, West North Central and New England rest
+    on 2-3 clusters each.
+  - **Florida:** 69 trades, 3 clusters, gap −4.0 (CI [−9.3, +45.0]): no
+    signal.
+- **On a taker rule:** buying at the quotes taken in these trades would
+  have paid off as above. The trades are themselves selected by informed
+  takers, though, so the quotes a new requester would get, and which of
+  them fill, are not observed.
+
+**Florida** (Census county centroids; points near the GA/AL line can be
+misassigned):
+- **Markets:** 3,316 of 101,115 markets seen (3.3 %), at 1,018 points.
+- **RFQs:** 31,030 of 1,136,001 (2.7 %), with 95 executions.
+- **Trades:** 69 scored trades in 60 markets (1,981 contracts); 106 live
+  trades logged.
+- **Most-requested places** (nearest Census place within 15 km):
+
+  | Place | RFQs | Points |
+  |---|---|---|
+  | North Port | 3,928 | 108 |
+  | Goulding (Pensacola) | 2,472 | |
+  | Crestview | 1,261 | |
+  | Key West | 1,047 | |
+  | Miami | 945 | |
+  | Gainesville | 908 | |
+  | Town 'n' Country (Tampa) | 844 | |
+  | Holden Heights (Orlando) | 832 | |
+  | Mangonia Park (West Palm Beach) | 818 | |
+  | Jacksonville | 798 | |
+  | Virginia Gardens (Miami airport) | 796 | |
+  | Holly Hill (Daytona) | 741 | |
+  | Tampa | 667 | |
+  | Tallahassee | 645 | |
+
+- **Trades by place:** spread thin. The most were rural near Lake Placid
+  (9), then Perry (8), Jupiter Farms (6), Ebro and Niceville (5 each).
+
+**Bottom line for the taker rule.** NBM isn't broken, and HRRR is no
+better. No public forecast as of trade time beat the price on traded
+markets; on untraded ones NBM core was clearly skillful. Before any rule:
+- Decide whether to act on markets that would otherwise go untraded. That
+  means requesting RFQs, which the rules discourage when they don't end in
+  a trade.
+- Recheck after the extended watch, with more weather regimes.
 
 ## Maker side: what a regular account needs (research, no code)
 

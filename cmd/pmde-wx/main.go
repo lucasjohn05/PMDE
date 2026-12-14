@@ -17,10 +17,20 @@
 // (s3://noaa-mrms-pds), its public trades over REST, and NBM's
 // probability as of each trade (s3://noaa-nbm-grib2-pds, QMD
 // percentiles). Public data only; no key. Exits 0 after -until.
+//
+//	pmde-wx rescore -dir /opt/wx/data -radii 0,10,25
+//	pmde-wx audit -dir /opt/wx/data -cache /opt/wx/cache -cycles 2026-12-12T12Z,...
+//
+// rescore and audit are the one-off forecast audit (docs/weather-rfq.md):
+// rescore writes scores/rescore.jsonl (NBM QMD with the settlement
+// threshold, NBM core hourly, HRRR neighbourhood probability, each as of
+// the trade); audit scores QMD's 6-hour probability against MRMS at the
+// market points with the period shifted, and the 2 km outcome spread.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +38,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,7 +51,7 @@ const kalshiURL = "wss://external-api-ws.kalshi.com/trade-api/ws/v2"
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: pmde-wx watch|score [flags]")
+		fmt.Fprintln(os.Stderr, "usage: pmde-wx watch|score|rescore|audit [flags]")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -47,6 +59,10 @@ func main() {
 		watch(os.Args[2:])
 	case "score":
 		score(os.Args[2:])
+	case "rescore":
+		rescore(os.Args[2:])
+	case "audit":
+		audit(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "pmde-wx: unknown command %q\n", os.Args[1])
 		os.Exit(2)
@@ -135,4 +151,70 @@ func score(args []string) {
 		log.Fatalf("wx score: %v", err)
 	}
 	log.Printf("wx score: done in %v", time.Since(start).Round(time.Second))
+}
+
+func floats(s string) []float64 {
+	var out []float64
+	for _, f := range strings.Split(s, ",") {
+		v, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
+		if err != nil {
+			log.Fatalf("%q: %v", s, err)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func ints(s string) []int {
+	var out []int
+	for _, f := range floats(s) {
+		out = append(out, int(f))
+	}
+	return out
+}
+
+func rescore(args []string) {
+	fs := flag.NewFlagSet("rescore", flag.ExitOnError)
+	dir := fs.String("dir", "data/wx", "the watch's output directory (scores/ inside)")
+	radii := fs.String("radii", "0,10,25", "HRRR neighbourhood radii, km")
+	workers := fs.Int("workers", 3, "parallel downloads")
+	markets := fs.Int("markets", 0, "score up to this many markets as of their first RFQ instead of trades")
+	fs.Parse(args)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	rs := &wx.Rescorer{Dir: *dir, NBMBase: wx.NBMBase, HRRRBase: wx.HRRRBase, MRMSBase: wx.MRMSBase,
+		Radii: floats(*radii), Workers: *workers, Markets: *markets}
+	start := time.Now()
+	if err := rs.Run(ctx); err != nil {
+		log.Fatalf("wx rescore: %v", err)
+	}
+	log.Printf("wx rescore: done in %v", time.Since(start).Round(time.Second))
+}
+
+func audit(args []string) {
+	fs := flag.NewFlagSet("audit", flag.ExitOnError)
+	dir := fs.String("dir", "data/wx", "the watch's output directory (scores/ inside)")
+	cache := fs.String("cache", "data/wx-cache", "download cache (MRMS hours)")
+	cyclesS := fs.String("cycles", "", "QMD cycles, comma separated (2006-01-02T15Z)")
+	fhs := fs.String("fh", "12,18,24,30,36", "forecast hours ending each 6-hour period")
+	shifts := fs.String("shifts", "-12,-6,-3,0,3,6,12", "hours to move the MRMS period")
+	points := fs.Int("points", 4000, "market points to use at most")
+	fs.Parse(args)
+	var cycles []time.Time
+	for _, c := range strings.Split(*cyclesS, ",") {
+		t, err := time.Parse("2006-01-02T15Z", strings.TrimSpace(c))
+		if err != nil {
+			log.Fatalf("-cycles: %v", err)
+		}
+		cycles = append(cycles, t)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	rs := &wx.Rescorer{Dir: *dir, Cache: *cache, NBMBase: wx.NBMBase, MRMSBase: wx.MRMSBase}
+	res, rep, err := rs.Audit(ctx, cycles, ints(*fhs), ints(*shifts), *points)
+	if err != nil {
+		log.Fatalf("wx audit: %v", err)
+	}
+	b, _ := json.MarshalIndent(map[string]any{"shifts": res, "two_km": rep}, "", "  ")
+	fmt.Println(string(b))
 }

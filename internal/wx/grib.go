@@ -232,10 +232,28 @@ func (m *gribMessage) lambert() (lambert, error) {
 	default:
 		return lambert{}, fmt.Errorf("grib: earth shape %d not handled", s[14])
 	}
-	if g.scanMode != 0x40 {
-		return lambert{}, fmt.Errorf("grib: scanning mode %#x, want 0x40", g.scanMode)
+	// 0x40: rows south to north, each west to east. 0x50 (NBM core): the
+	// same but every other row runs east to west; unscan puts it in 0x40
+	// order.
+	if g.scanMode != 0x40 && g.scanMode != 0x50 {
+		return lambert{}, fmt.Errorf("grib: scanning mode %#x, want 0x40 or 0x50", g.scanMode)
 	}
 	return g, nil
+}
+
+// unscan reorders a 0x50 (alternate rows reversed) field into 0x40 order
+// in place and marks the grid 0x40. Rows 1, 3, 5, ... are the reversed ones.
+func (g *lambert) unscan(v []float32) {
+	if g.scanMode != 0x50 {
+		return
+	}
+	for j := 1; j < g.ny; j += 2 {
+		row := v[j*g.nx : (j+1)*g.nx]
+		for a, b := 0, len(row)-1; a < b; a, b = a+1, b-1 {
+			row[a], row[b] = row[b], row[a]
+		}
+	}
+	g.scanMode = 0x40
 }
 
 // index is the grid point nearest a lat/lon (degrees), or ok=false outside.
