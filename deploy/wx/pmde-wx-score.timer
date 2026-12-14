@@ -1,11 +1,13 @@
-# Hourly at :20 (MRMS Pass 2 for an hour lands ~56 min after it). The scorer
-# is a no-op after its -until (2026-12-19T00:00Z, 3 days after the watch, so
-# windows of RFQs from its last day are scored); disable the timer then.
+# Hourly at :20 (MRMS Pass 2 for an hour lands ~56 min after it), except
+# 06-08Z: the droplet's daily backfill runs then and the scanner already hits
+# Kalshi's rate limit. The scorer is a no-op after its -until
+# (2026-12-21T00:00Z, after the windows of the watch's last RFQs close);
+# disable the timer then.
 [Unit]
 Description=pmde-wx score, hourly
 
 [Timer]
-OnCalendar=*-*-* *:20:00
+OnCalendar=*-*-* 00..05,09..23:20:00
 Persistent=false
 
 [Install]

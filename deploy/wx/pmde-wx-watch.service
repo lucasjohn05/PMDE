@@ -1,21 +1,26 @@
 # Weather RFQ research watch (docs/weather-rfq.md in pmde): logs rfq_created /
 # rfq_deleted on KXRFQ weather point markets and their public trades. No orders,
 # no quotes, no RFQs. One Kalshi websocket connection from the 10 reserved.
-# Stops itself at -until (3 days); after that it exits 0 on any restart.
+# Stops itself at -until; after that it exits 0 on any restart. Extended to
+# 2026-12-17T19:30Z (user, 2026-12-14) after the 12-13 09:15Z stall.
+# GOMEMLIMIT keeps the Go heap under MemoryMax instead of swapping (12-13:
+# 128 MB + 507 MB swap during the droplet's 08:37Z memory pressure).
 [Unit]
-Description=pmde-wx watch (weather RFQs, research only), until 2026-12-15T19:30Z
+Description=pmde-wx watch (weather RFQs, research only), until 2026-12-17T19:30Z
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 EnvironmentFile=/opt/pmde/deploy/.env
 Environment=KALSHI_KEY_PATH=/etc/pmde/kalshi.pem
-ExecStart=/opt/wx/bin/pmde-wx watch -dir /opt/wx/data -until 2026-12-15T19:30:00Z
+ExecStart=/opt/wx/bin/pmde-wx watch -dir /opt/wx/data -until 2026-12-17T19:30:00Z
 Restart=on-failure
 RestartSec=30
 Nice=10
 CPUWeight=20
-MemoryMax=128M
+MemoryMax=160M
+MemorySwapMax=64M
+Environment=GOMEMLIMIT=100MiB
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

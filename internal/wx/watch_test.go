@@ -96,3 +96,24 @@ func TestHandleLogsWeatherRFQsAndTrades(t *testing.T) {
 		t.Errorf("trades = %v", tr)
 	}
 }
+
+func TestHandleSkipsConcertsAndReconnectsOnError25(t *testing.T) {
+	dir := t.TempDir()
+	w := &Watcher{Dir: dir, Logf: t.Logf}
+	w.out = &output{dir: dir, gz: map[string]bool{"rfq": true}}
+	w.active, w.seen, w.counts = map[string]time.Time{}, map[string]time.Time{}, map[string]int64{}
+	concert := `{"type":"rfq_created","sid":1,"seq":1,"msg":{"id":"c1","market_ticker":"KXRFQCONCERT-X","created_ts":"2026-12-12T19:13:27Z"}}`
+	if err := w.handle(nil, []byte(concert)); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.seen) != 0 || w.counts["rfq_created_other"] != 1 || w.rfqs != 1 {
+		t.Errorf("concert RFQ: seen %v counts %v rfqs %d", w.seen, w.counts, w.rfqs)
+	}
+	if err := w.handle(nil, []byte(`{"id":0,"type":"error","msg":{"code":27,"msg":"too fast"}}`)); err != nil {
+		t.Errorf("error 27 ends the session: %v", err)
+	}
+	if err := w.handle(nil, []byte(`{"id":0,"type":"error","msg":{"code":25,"msg":"Subscription buffer overflow"}}`)); err == nil {
+		t.Error("error 25 must end the session")
+	}
+	w.out.close()
+}

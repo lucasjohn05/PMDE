@@ -9,7 +9,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/opt/wx/bin/pmde-wx-score score -dir /opt/wx/data -cache /opt/wx/cache -until 2026-12-19T00:00:00Z -nbm-from 2026-12-12T19:25:00Z
+ExecStart=/opt/wx/bin/pmde-wx-score score -dir /opt/wx/data -cache /opt/wx/cache -until 2026-12-21T00:00:00Z -nbm-from 2026-12-12T19:25:00Z
 Nice=15
 CPUWeight=10
 MemoryMax=320M

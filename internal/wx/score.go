@@ -261,6 +261,9 @@ func (s *Scorer) Run(ctx context.Context) error {
 	}
 	var batch []ready
 	scored, waiting := 0, 0
+	// After Kalshi refuses a trade list (429 past the retries), markets
+	// that need one wait for the next run instead of failing this one.
+	throttled := false
 	for _, m := range due {
 		mk, _ := ParseTicker(m.Ticker)
 		ms := MarketScore{Ticker: m.Ticker, Series: m.Series, Lat: m.Lat, Lon: m.Lon, WindowStart: m.WindowStart,
@@ -309,9 +312,19 @@ func (s *Scorer) Run(ctx context.Context) error {
 		}
 		var trades []kTrade
 		if vol, _ := strconv.ParseFloat(km.Volume, 64); vol > 0 {
+			if throttled {
+				waiting++
+				continue
+			}
 			trades, err = s.marketTrades(ctx, m.Ticker)
 			if err != nil {
-				return fmt.Errorf("trades %s: %w", m.Ticker, err)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				s.Logf("wx score: trades %s: %v; markets with trades wait for the next run", m.Ticker, err)
+				throttled = true
+				waiting++
+				continue
 			}
 		}
 		ms.Trades = len(trades)

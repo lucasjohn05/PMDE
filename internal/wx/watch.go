@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -23,9 +24,11 @@ import (
 )
 
 // Watcher logs every rfq_created / rfq_deleted on a weather point market
-// (ticker starting KXRFQ) from the communications channel, and every
-// public trade on those markets from the trade channel, over one
-// authenticated websocket connection.
+// (ticker starting KXRFQRAIN: rain totals and rain hours) from the
+// communications channel, and every public trade on those markets from the
+// trade channel, over one authenticated websocket connection. It
+// reconnects (and so resubscribes) on Kalshi error 25 or when no RFQ has
+// arrived for quietLimit.
 //
 // The trade channel only delivers KXRFQ markets to a subscription that
 // names them, so each market is added when its first RFQ arrives and
@@ -56,6 +59,7 @@ type Watcher struct {
 	drops    atomic.Int64     // queue full (reader side)
 	messages atomic.Int64     // read from the socket
 	skipped  atomic.Int64     // prefiltered: another market
+	rfqs     int64            // RFQ messages on weather markets handled
 }
 
 const (
@@ -67,6 +71,10 @@ const (
 	// "sent too fast").
 	batchSize  = 500
 	batchPause = 300 * time.Millisecond
+	// quietLimit: the communications channel carries thousands of RFQs a
+	// second; this long without one means the subscription is gone (Kalshi
+	// can drop it, e.g. error 25, and keep the socket open).
+	quietLimit = 2 * time.Minute
 )
 
 // Run logs until ctx is done, reconnecting with backoff. It returns
@@ -189,7 +197,7 @@ func (w *Watcher) session(ctx context.Context) error {
 			w.messages.Add(1)
 			// The communications channel carries every RFQ on Kalshi
 			// (thousands a second, nearly all combos): a message naming
-			// a market that isn't KXRFQ is counted and dropped here,
+			// a market that isn't a rain market is counted and dropped here,
 			// before it is copied or parsed.
 			raw := buf.Bytes()
 			if i := bytes.Index(raw, marketKey); i >= 0 && !bytes.HasPrefix(raw[i+len(marketKey):], kxrfq) {
@@ -206,6 +214,11 @@ func (w *Watcher) session(ctx context.Context) error {
 
 	flush := time.NewTicker(2 * time.Second)
 	defer flush.Stop()
+	// Markets go onto the trade subscription one batch per tick, so a
+	// reconnect's re-add never stalls message handling.
+	add := time.NewTicker(batchPause)
+	defer add.Stop()
+	lastTraffic, lastProgress := time.Now(), w.skipped.Load()+w.rfqs
 	prune := time.NewTicker(5 * time.Minute)
 	defer prune.Stop()
 	hourly := time.NewTicker(time.Hour)
@@ -228,6 +241,12 @@ func (w *Watcher) session(ctx context.Context) error {
 				w.status("drops", map[string]any{"total": d, "new": d - lastDrops})
 				lastDrops = d
 			}
+			if p := w.skipped.Load() + w.rfqs; p != lastProgress {
+				lastTraffic, lastProgress = time.Now(), p
+			} else if time.Since(lastTraffic) > quietLimit {
+				return fmt.Errorf("no RFQ traffic for %v", quietLimit)
+			}
+		case <-add.C:
 			if err := w.addPending(conn); err != nil {
 				return err
 			}
@@ -254,10 +273,10 @@ func (w *Watcher) send(conn *websocket.Conn, cmd string, params map[string]any) 
 	return nil
 }
 
-// addPending puts queued markets on the trade subscription: subscribe
-// with the first batch, add_markets after.
+// addPending puts one batch of queued markets on the trade subscription:
+// subscribe with the first batch, add_markets after.
 func (w *Watcher) addPending(conn *websocket.Conn) error {
-	for len(w.pending) > 0 {
+	if len(w.pending) > 0 {
 		n := min(len(w.pending), batchSize)
 		batch := w.pending[:n]
 		if w.tradeSID == 0 {
@@ -281,9 +300,6 @@ func (w *Watcher) addPending(conn *websocket.Conn) error {
 			w.active[t] = m.End()
 		}
 		w.pending = w.pending[n:]
-		if len(w.pending) > 0 {
-			time.Sleep(batchPause)
-		}
 	}
 	return nil
 }
@@ -332,7 +348,11 @@ func (w *Watcher) pruneClosed(conn *websocket.Conn) error {
 
 // marketKey is how a message names its market: every RFQ and trade
 // message carries it, control messages don't.
-var marketKey, kxrfq = []byte(`"market_ticker":"`), []byte("KXRFQ")
+var marketKey, kxrfq = []byte(`"market_ticker":"`), []byte(rainPrefix)
+
+// rainPrefix starts both weather series' tickers (KXRFQRAIN,
+// KXRFQRAINHOURS); other KXRFQ markets (concerts) are skipped.
+const rainPrefix = "KXRFQRAIN"
 
 type envelope struct {
 	Type string          `json:"type"`
@@ -371,7 +391,8 @@ func (w *Watcher) handle(conn *websocket.Conn, raw []byte) error {
 		if err := json.Unmarshal(env.Msg, &m); err != nil {
 			return nil
 		}
-		if !strings.HasPrefix(m.MarketTicker, "KXRFQ") {
+		w.rfqs++
+		if !strings.HasPrefix(m.MarketTicker, rainPrefix) {
 			w.counts[env.Type+"_other"]++
 			return nil
 		}
@@ -417,6 +438,15 @@ func (w *Watcher) handle(conn *websocket.Conn, raw []byte) error {
 	case "error":
 		w.status("ws_error", map[string]any{"id": env.ID, "msg": env.Msg})
 		w.Logf("wx: error from Kalshi: %s", env.Msg)
+		var e struct {
+			Code int `json:"code"`
+		}
+		json.Unmarshal(env.Msg, &e)
+		// 25: "Subscription buffer overflow". Kalshi drops the subscription
+		// but keeps the socket: reconnect to subscribe again.
+		if e.Code == 25 {
+			return fmt.Errorf("kalshi error 25 (subscription buffer overflow): resubscribing")
+		}
 		// A failed first trade subscribe: let the next flush retry it.
 		w.subSent = false
 	case "ok":
@@ -437,6 +467,12 @@ func (w *Watcher) countFields(fields map[string]any) map[string]any {
 	fields["drops_total"] = w.drops.Load()
 	fields["messages_total"] = w.messages.Load()
 	fields["skipped_total"] = w.skipped.Load()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	fields["heap_alloc_mb"] = ms.HeapAlloc >> 20
+	fields["sys_mb"] = ms.Sys >> 20
+	fields["seen_markets"] = len(w.seen)
+	fields["pending_markets"] = len(w.pending)
 	for k, v := range w.counts {
 		fields[k] = v
 	}
